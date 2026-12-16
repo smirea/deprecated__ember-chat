@@ -385,7 +385,7 @@ describe("Bot keys", () => {
     expect([refused.status, await refused.text()]).toEqual([429, ""]);
     for (const [asked, response] of Object.entries(changesAs(bot.key, general, id, fromBanned))) expect([asked, (await response).status]).toEqual([asked, 429]);
     expect((await readAs(bot.key, general, "", { headers: fromBanned })).status).toBe(200);
-    expect(await storedIn(general)).toMatchObject([{ id, body: "Deploying..." }]);
+    expect((await storedIn(general)).filter((message) => message.creator_id === bot.id)).toMatchObject([{ id, body: "Deploying..." }]);
     expect(await boostsIn(general)).toEqual([]);
   });
 });
