@@ -166,7 +166,7 @@ import { pictureObjects, type StoredPicture } from "./files/pictures";
 import type { RelayKey } from "./hangs/relay";
 import type { HangApp, RoomHangs, SfuApp } from "./hangs/sfu";
 import { alphanumeric, sortableId } from "./ids";
-import { sendEmail, sendEmails, senderOf, type Email, type Sender } from "./mail";
+import { CHAT_FROM, sendEmail, sendEmails, senderOf, type Email, type Sender } from "./mail";
 import {
   deployedMemberfulOf,
   memberByEmailQuery,
@@ -1476,7 +1476,7 @@ export class Workspace extends DurableObject<Env> {
     const changes = this.accountChanges;
     const stored = await this.store.account();
     const available = stored && this.env.QUOTA
-      ? { ...stored, customDomain: CHAT_DOMAIN, huddles: null, assistant: null, resendApiKey: null }
+      ? { ...stored, customDomain: CHAT_DOMAIN, huddles: null, assistant: null, resendApiKey: null, emailFrom: CHAT_FROM }
       : stored;
     const account = available && (await this.withSsoSetUp(available));
     if (changes === this.accountChanges) this.knownAccount = account;
@@ -1817,7 +1817,13 @@ export class Workspace extends DurableObject<Env> {
   private async emailSettings(account: Pick<JoinableAccount, "emailFrom" | "resendApiKey">): Promise<EmailSettings> {
     const sender = await this.senderOf(account);
     const resendKey = sender?.provider !== "resend" ? null : sender.secret ? "secret" : "saved";
-    return { provider: sender?.provider ?? null, resendKey, cloudflare: Boolean(this.env.EMAIL), from: account.emailFrom };
+    return {
+      provider: sender?.provider ?? null,
+      resendKey,
+      cloudflare: Boolean(this.env.EMAIL),
+      from: account.emailFrom,
+      ...(this.env.QUOTA && { managedCloudflareFree: true }),
+    };
   }
 
   /** What sends Ember's email (`senderOf`), with the Resend API key `account` keeps sealed, while it opens. */
@@ -2925,7 +2931,7 @@ export class Workspace extends DurableObject<Env> {
       ...NEW_ACCOUNT_LOOKS,
       updatedAt: now,
       storedLogo: null,
-      emailFrom: null,
+      emailFrom: this.env.QUOTA ? CHAT_FROM : null,
       resendApiKey: null,
       turnstileKeys: null,
       memberfulKeys: null,

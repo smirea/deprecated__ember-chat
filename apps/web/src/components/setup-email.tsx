@@ -58,6 +58,7 @@ export function SetupEmail({ last = false, onSaved, onContinue, onSignedOut }: P
     if (step === "steps" && loadError !== null && isSignedOut(loadError)) onSignedOut();
   }, [step, loadError, onSignedOut]);
 
+  if (email?.managedCloudflareFree) return <EmailOn email={email} last={last} onContinue={onContinue} onSignedOut={onSignedOut} />;
   if (step === "question") return <Question onSetUp={() => setStep("steps")} onSkip={onContinue} />;
   if (step === "steps") {
     if (email === null) {
@@ -230,7 +231,11 @@ function EmailOn({ email, last, onContinue, onSignedOut }: { email: Email; last:
           </p>
         </div>
         <TestEmail onFailed={(error) => (isSignedOut(error) ? onSignedOut() : setProblem(reasonFor(error)))} />
-        <p className="text-sm leading-normal text-muted-foreground">You can change your provider or From address anytime in Admin under Email.</p>
+        <p className="text-sm leading-normal text-muted-foreground">
+          {email.managedCloudflareFree
+            ? "Workers Free can send only to recipients who have verified their address in Cloudflare."
+            : "You can change your provider or From address anytime in Admin under Email."}
+        </p>
       </div>
       <footer className="border-t bg-surface p-5">
         <Button type="button" onClick={onContinue} className={cn(STEP_BUTTON, "w-full")}>

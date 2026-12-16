@@ -242,7 +242,7 @@ export function useEmailForm({
   const ready = dirty && provider !== null && from.trim() !== "" && (provider !== "resend" || secret || hasSavedKey || keyTyped);
   const busy = saving !== null || blocked;
 
-  const domain = provider === "cloudflare" && email.cloudflare ? domainTyped(from) : null;
+  const domain = provider === "cloudflare" && email.cloudflare && !email.managedCloudflareFree ? domainTyped(from) : null;
   const onboarding = useOnboarding(domain, shown);
   const onboardingNote = fromRefusal === null && domain !== null && onboarding !== undefined ? { domain, onboarding } : null;
 
@@ -597,13 +597,20 @@ export function EmailSettings({ email, shown = true, askForAccount, onEmailChang
           </p>
         </div>
 
-        <form onSubmit={(event) => void form.save(event)} className="flex flex-col gap-4">
-          <EmailFields form={form} />
+        {email.managedCloudflareFree ? (
+          <p className={NOTE}>
+            Workers Free can send only to verified recipients. Add each address in Cloudflare under Email Routing → Destination addresses.
+            The recipient must confirm the verification link before Ember can email them.
+          </p>
+        ) : (
+          <form onSubmit={(event) => void form.save(event)} className="flex flex-col gap-4">
+            <EmailFields form={form} />
 
-          <SubmitButton disabled={!dirty || provider === null || busy} className="w-auto min-w-[126px] self-end">
-            {saving === "checking" ? "Checking…" : saving === "saving" ? "Saving…" : "Save changes"}
-          </SubmitButton>
-        </form>
+            <SubmitButton disabled={!dirty || provider === null || busy} className="w-auto min-w-[126px] self-end">
+              {saving === "checking" ? "Checking…" : saving === "saving" ? "Saving…" : "Save changes"}
+            </SubmitButton>
+          </form>
+        )}
       </section>
 
       {sends && (
@@ -618,9 +625,11 @@ export function EmailSettings({ email, shown = true, askForAccount, onEmailChang
           </div>
           {/* A test email says how it went with the provider, key and From address it was sent from. */}
           <TestEmail key={`${email.provider}:${email.resendKey}:${keySavedCount}:${email.from}`} disabled={dirty || busy} onFailed={onFailed}>
-            <button type="button" onClick={stop} disabled={busy} className={BUTTON}>
-              Stop sending email
-            </button>
+            {!email.managedCloudflareFree && (
+              <button type="button" onClick={stop} disabled={busy} className={BUTTON}>
+                Stop sending email
+              </button>
+            )}
           </TestEmail>
         </section>
       )}

@@ -915,6 +915,8 @@ export type EmailProvider = "cloudflare" | "resend";
 
 /** How Ember sends email. */
 export interface EmailSettings {
+  /** The deployment fixes the sender and uses Cloudflare's verified-recipient plan. */
+  managedCloudflareFree?: boolean;
   /**
    * What Ember sends email with: Resend while it has an API key for it, or else Cloudflare Email Service
    * while the Worker has its `EMAIL` binding, or null while it has neither, when Ember can't send any.

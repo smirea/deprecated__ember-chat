@@ -217,7 +217,7 @@ import { forgetHangRelay, forgetHangs, saveHangRelay, saveHangs } from "./hangs/
 import { finishSsoSignIn, forgetSso, saveSso, ssoBackchannelLogout, ssoConnectionFor, ssoRefusal, startSsoSignIn } from "./sso";
 import { invite, lookUpEmailLink, resendInvitation, revokeInvitation } from "./invitations";
 import { askForEmailLink, emailSignUpPage, invitationPage, join, joinCodeOf, joinPage, joinWithEmailLink, signUp, signUpPage } from "./join";
-import { checkResendApiKey } from "./mail";
+import { CHAT_FROM, checkResendApiKey } from "./mail";
 import { manifest, manifestFormatOf } from "./manifest";
 import {
   finishMemberfulSignIn,
@@ -532,6 +532,9 @@ async function changeAccount(request: Request, env: Env): Promise<Response> {
   const changes = parseAccountChanges(await jsonBodyOf(request));
   if (env.QUOTA && typeof changes !== "string" && changes.customDomain !== undefined && changes.customDomain !== "chat.stf.lol") {
     return problem(403, "This domain is managed by the deployment.");
+  }
+  if (env.QUOTA && typeof changes !== "string" && changes.emailFrom !== undefined && changes.emailFrom !== CHAT_FROM) {
+    return problem(403, "The sender address is managed by the deployment.");
   }
   const refusal =
     typeof changes === "string" ? changes : ((await addressRefusal(changes.customDomain, request, env, credentials)) ?? (await memberfulRefusal(changes.settings, env)) ?? (await ssoRefusal(changes.settings, env)));

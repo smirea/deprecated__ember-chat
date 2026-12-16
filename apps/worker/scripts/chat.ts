@@ -28,6 +28,7 @@ const config = {
   define: { CHAT_DOMAIN: JSON.stringify(command === "dev" ? null : domain) },
   observability: { enabled: false },
   assets,
+  send_email: [{ name: "EMAIL", allowed_sender_addresses: ["chat@stf.lol"] }],
   r2_buckets: [{ binding: "CHAT_FILES", bucket_name: "ember" }],
   durable_objects: { bindings: [...durable_objects.bindings, { name: "QUOTA", class_name: "ChatQuota" }] },
   migrations,

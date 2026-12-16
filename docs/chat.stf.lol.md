@@ -4,8 +4,20 @@
 Durable Object namespaces, session keys, web push keys and private `ember` R2 Standard bucket.
 The production configuration in [chat.ts](../apps/worker/scripts/chat.ts) takes Ember's assets,
 compatibility settings and migrations from the upstream Wrangler file. It disables workers.dev,
-preview URLs and tracing. Paid AI, Realtime hangs, server-side image transforms and outgoing
-email are disabled. The browser still generates previews.
+preview URLs and tracing. Paid AI, Realtime hangs and server-side image transforms are disabled.
+The browser still generates previews.
+
+## Email
+
+Ember sends through Cloudflare Email Service. The deployment fixes the From address to
+`chat@stf.lol`, and the Worker's `EMAIL` binding permits only that sender. No Resend key is used.
+Incoming mail still follows the existing Cloudflare Email Routing rules.
+
+[Workers Free](https://developers.cloudflare.com/email-service/platform/pricing/) can send only
+to verified destination addresses in this Cloudflare account. Register each recipient under
+Email Routing → Destination addresses and have them confirm the link before inviting them
+or relying on password resets. Use a join link for anyone else. Admin → Email → Send me a
+test email checks delivery to the signed-in administrator.
 
 ## File budget
 
