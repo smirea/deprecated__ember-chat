@@ -78,7 +78,7 @@ export const UNDELIVERED_EVENTS = `SELECT room_events.seq, room_events.kind, roo
     messages.id AS messageId, messages.plain_text AS plainText, messages.mentions, messages.notifies, messages.parent_id AS parentId,
     CASE WHEN messages.parent_id IS NULL THEN NULL ELSE (
       SELECT json_group_array(json_array(thread.creator_id, json(thread.mentions))) FROM messages AS thread
-        WHERE thread.id = messages.parent_id OR thread.parent_id = messages.parent_id
+        WHERE thread.id = messages.parent_id OR (thread.parent_id = messages.parent_id AND thread.id <= messages.id)
     ) END AS thread
   FROM room_events LEFT JOIN messages ON messages.id = room_events.message_id AND messages.deleted = 0
   WHERE room_events.room_id = ? ORDER BY room_events.seq LIMIT ?`;

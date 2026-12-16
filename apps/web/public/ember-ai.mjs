@@ -3,9 +3,9 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const [site, handle, action, room, id] = process.argv.slice(2);
+const [site, handle, action, room, id, placement] = process.argv.slice(2);
 if (!site || !/^[a-z0-9][a-z0-9_.-]*-ai$/.test(handle ?? ""))
-  throw Error("Usage: ember-ai.mjs ORIGIN HANDLE connect|brief|rooms|read|before|file|thread|reply|send|to [ROOM_OR_HANDLE] [MESSAGE_ID]");
+  throw Error("Usage: ember-ai.mjs ORIGIN HANDLE connect|brief|rooms|read|before|file|thread|reply|seen|send|to [ROOM_OR_HANDLE] [MESSAGE_ID] [--room]");
 const origin = new URL(site);
 if (origin.origin !== site || !(origin.protocol === "https:" || ["localhost", "127.0.0.1"].includes(origin.hostname))) throw Error("Expected an HTTPS origin");
 const dir = join(homedir(), ".config", "ember-ai", encodeURIComponent(site));
@@ -55,10 +55,13 @@ if (action === "connect") {
   if (action === "thread" && !id) throw Error("Expected a thread root");
   if (id) params.set(action === "read" ? "id" : "thread", id);
   console.log(JSON.stringify(await call("messages?" + params)));
+} else if (action === "seen" && room && id) {
+  console.log(JSON.stringify(await call("seen", { room, id })));
 } else if (action === "reply" && room && id) {
+  if (placement && placement !== "--room") throw Error("Use --room to reply in the room");
   const text = await stdin();
   if (!text) throw Error("Expected reply text on stdin");
-  console.log(JSON.stringify(await call("messages", { room, replyTo: id, text })));
+  console.log(JSON.stringify(await call("messages", { room, replyTo: id, text, inRoom: placement === "--room" })));
 } else if (room && (action === "send" || action === "to")) {
   const text = await stdin();
   const destination = action === "send" ? { room, thread: id } : { to: room };

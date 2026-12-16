@@ -22,7 +22,10 @@ function Timing({ entry, now }: { entry: AiActivity; now: number }) {
   const end = finishedAt ? Date.parse(finishedAt) : now;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-5 gap-y-1 tabular-nums">
-      <strong className="truncate">{nameOf(bot)}</strong>
+      <strong className="flex min-w-0 items-center gap-1.5">
+        <UserAvatar user={bot} square className="size-5" />
+        <span className="truncate">{nameOf(bot)}</span>
+      </strong>
       <strong className="text-end">Total {duration(deliveringAt, end, true)}</strong>
       <span>💌 Delivering</span>
       <span className="text-end">{duration(deliveringAt, startedAt ? Date.parse(startedAt) : end, true)}</span>
@@ -60,13 +63,9 @@ function ProgressPill({ entries }: { entries: AiActivity[] }) {
           className="mt-1 inline-flex min-h-6 max-w-full cursor-help flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl bg-hover px-2 text-xs text-message-muted hover:text-message-ink focus-visible:outline-2 focus-visible:outline-link touch:min-h-8 touch:rounded-2xl"
         >
           {done ? (
-            <>
-              <span className="font-bold text-positive">✓</span>
-              Done
-              {entries.map(({ id, bot }) => (
-                <UserAvatar key={id} user={bot} className="size-5" />
-              ))}
-            </>
+            <span aria-hidden className="font-bold text-positive">
+              ✓
+            </span>
           ) : (
             <>
               <span aria-hidden className="text-sm">

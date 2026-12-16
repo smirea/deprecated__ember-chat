@@ -942,6 +942,7 @@ export interface PushDelivery {
  * (`BotWebhook`).
  */
 export interface MessageWebhook {
+  threadUpdate?: true;
   messageId: string;
   author: User;
   /** The room's name, or null for a DM. */
@@ -3356,7 +3357,7 @@ const answersTo = (asker: string, room: string) => `(users.agent_access IS NULL 
 
 /**
  * The bots a new message, numbered ?4, by ?2 in room ?1 goes to: in a DM, the active bots in it, and in
- * any other room, the active bots in it whom the message mentions, a JSON list ?3, and the AI agent in its
+ * any other room, the active bots in it whom the message mentions or who participate in its thread, a JSON map ?3, and the AI agent in its
  * conversation, if it has one that can be (`listening` 1); never its author. They're the bots with
  * webhooks, which it's delivered to, and @ember and the agents, which answer it (`answers` 1) unless a
  * bot wrote it, @ember or an agent among them, so that bots can't keep each other talking, or it's from
@@ -3372,7 +3373,7 @@ const botMembership = `(${aiAllowed} AND (
       AND EXISTS (SELECT 1 FROM memberships WHERE room_id = ?1 AND user_id = users.id))))`;
 
 export const MESSAGE_BOTS = `WITH recipients AS (
-    SELECT value AS id, 0 AS listening FROM json_each(?3)
+    SELECT key AS id, value AS listening FROM json_each(?3)
     UNION SELECT user_id, 0 FROM memberships WHERE room_id = ?1 AND EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind = 'direct')
     UNION SELECT listener_id, 1 FROM rooms WHERE id = ?1 AND kind <> 'direct' AND listener_id IS NOT NULL
   ), bots AS (SELECT id, min(listening) AS listening FROM recipients GROUP BY id)
@@ -3383,7 +3384,8 @@ export const MESSAGE_BOTS = `WITH recipients AS (
     AND (webhooks.user_id IS NOT NULL OR ((users.id = '${ASSISTANT_ID}' OR EXISTS (SELECT 1 FROM agents WHERE user_id = users.id))
       AND NOT EXISTS (SELECT 1 FROM users AS authors WHERE authors.id = ?2 AND authors.role = ${BOT})))
     AND ${botMembership}
-    AND (bots.listening = 0 OR (webhooks.user_id IS NULL AND users.agent_access IS NULL))
+    AND (bots.listening = 0 OR (bots.listening = 2 AND users.ai_owner IS NOT NULL)
+      OR (bots.listening = 1 AND webhooks.user_id IS NULL AND users.agent_access IS NULL))
     AND ${answersTo("?2", "?1")}
     AND ?4 > (SELECT applied_seq FROM rooms WHERE id = ?1)
   ORDER BY lower(users.name), users.id`;
@@ -3405,7 +3407,8 @@ interface MessageBotRow {
  * and the agents to answer, or to hear, with the thread it's in, if it's in one. One that asks @ember or
  * an agent something is theirs to answer, so the AI agent in the room's conversation doesn't hear it.
  */
-function messageDeliveries({ userId, message }: RoomEvent, rows: MessageBotRow[]): Array<AssistantAsk & { answers: boolean }> {
+function messageDeliveries({ userId, message, kind }: RoomEvent, rows: MessageBotRow[]): Array<AssistantAsk & { answers: boolean }> {
+  if (kind === "reply") rows = rows.filter((row) => row.listening === 2);
   const asks = rows.some((row) => row.answers === 1 && row.listening === 0);
   const delivered = asks ? rows.filter((row) => row.answers === 0 || row.listening === 0) : rows;
   return delivered.map((row) => ({
@@ -3413,6 +3416,7 @@ function messageDeliveries({ userId, message }: RoomEvent, rows: MessageBotRow[]
     author: { id: userId, name: row.author_name },
     roomName: row.room_name,
     botId: row.id,
+    ...(row.listening === 2 && { threadUpdate: true as const }),
     answers: row.answers === 1,
     ...(message!.parentId !== undefined && { threadId: message!.parentId }),
     ...(row.answers === 1 && row.listening === 1 && { listening: true as const }),
@@ -6458,13 +6462,17 @@ export class WorkspaceStore {
       if (trim) statements.push(trim);
       const counting = mentionCountsOf(roomId, event, seeing, activeIds);
       const mentioned = counting && statements.push(counting) - 1;
-      const mentions = event.message ? JSON.stringify(event.message.mentionIds) : null;
       const pushes = pushing && event.message ? statements.push(messagePushesOf(roomId, { ...event, message: event.message }, seeing, guests, activeIds, now)) - 1 : null;
       const notified =
         notifying !== null && event.message ? statements.push(messageNotificationsOf(roomId, { ...event, message: event.message }, seeing, guests, activeIds, now, notifying)) - 1 : null;
-      // A bot's reply is never delivered to webhooks, as Campfire posts one without delivering it, nor is
-      // @ember's answer, which is a reply too.
-      const bots = kind === "message" && mentions !== null ? statements.push(statement(MESSAGE_BOTS, roomId, userId, mentions, seq)) - 1 : null;
+      let bots = null;
+      if (event.message && (kind === "message" || (kind === "reply" && event.message.parentId))) {
+        // Direct mentions (0) take priority over a room listener (1) or a personal AI in the thread (2).
+        const recipients: Record<string, number> = Object.create(null);
+        for (const id of event.message.followerIds ?? []) recipients[id] = 2;
+        if (kind === "message") for (const id of event.message.mentionIds) recipients[id] = 0;
+        bots = statements.push(statement(MESSAGE_BOTS, roomId, userId, JSON.stringify(recipients), seq)) - 1;
+      }
       return { event, marks, mentioned, pushes, notified, bots, followed };
     });
     const told = statements.length;

@@ -44,12 +44,12 @@ export async function manageAi(request: Request, env: Env, path: string) {
   return result ? json(result) : fail("A member account is required.", 403);
 }
 
-function messageOf({ id, aiActivity, creator, createdAt, plainText, parentId, deleted, attachment }: Message, ownerId: string, botId: string) {
+function messageOf({ id, aiActivity, mentions, creator, createdAt, plainText, parentId, deleted, attachment }: Message, ownerId: string, botId: string) {
   if (deleted) return { id, deleted };
   const sender = creator.id === ownerId ? "owner" : creator.id === botId ? "self" : "other";
   const activity = aiActivity?.find((entry) => entry.bot.id === botId);
   const status = !activity ? undefined : activity.finishedAt ? "done" : activity.startedAt ? "working" : "delivering";
-  return { id, status, creator, sender, createdAt, text: plainText, parentId, file: attachment?.name };
+  return { id, status, creator, sender, mentioned: mentions.some((user) => user.id === botId), createdAt, text: plainText, parentId, file: attachment?.name };
 }
 
 export async function agentApi(request: Request, env: Env, path: string) {
@@ -98,6 +98,17 @@ export async function agentApi(request: Request, env: Env, path: string) {
     const access = await ws.aiAccess(token);
     return access && typeof access !== "string" ? json(access) : fail("Reconnect your AI.", 401);
   }
+  if (write && path === "/ai/v1/seen") {
+    const room = field("room");
+    const id = field("id");
+    if (!room || !id) return fail("Specify a room and message.");
+    const access = await ws.aiAccess(token, room);
+    if (!access || typeof access === "string" || !access.authorizedAt || !access.roomId) return fail("Unknown conversation.", 403);
+    const handled = await env.CHAT_ROOM.getByName(room).acknowledgeAi(room, id, {
+      bot: access.bot, ownerId: access.ownerId, authorizedAt: access.authorizedAt,
+    });
+    return handled ? json({ status: "done" }) : fail("Unknown delivery.", 404);
+  }
   const download = path === "/ai/v1/file" && request.method === "GET";
   if (!download && (path !== "/ai/v1/messages" || (!write && request.method !== "GET"))) return fail("Unknown operation", 404);
   if (download && !field("id")) return fail("Specify a message ID.");
@@ -116,13 +127,15 @@ export async function agentApi(request: Request, env: Env, path: string) {
   if (write) {
     const source = data && typeof data === "object" && "replyTo" in data ? data.replyTo : undefined;
     if (source != null && (typeof source !== "string" || !source.trim())) return fail("Invalid replyTo.");
+    const inRoom = !!data && typeof data === "object" && "inRoom" in data && data.inRoom === true;
+    if (inRoom && (!source || thread || to)) return fail("Use inRoom with a room and replyTo.");
     const result = await chat.createBotMessage(
       roomId,
       { bot: access.bot, ownerId: access.ownerId, authorizedAt: access.authorizedAt },
       markdownHtml(text),
       [],
       thread || undefined,
-      { source, recipient: access.target },
+      { source, recipient: access.target, inRoom },
     );
     if (!result || typeof result === "string") return fail(result || "Unknown thread", 422);
     return json({ room: roomId, message: messageOf(result, access.ownerId, access.bot.id) }, 201);

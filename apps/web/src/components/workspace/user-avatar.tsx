@@ -38,8 +38,7 @@ export const avatarVersionOf = (avatarUrl: string) => Number(new URL(avatarUrl, 
 
 /**
  * Whether someone is a bot, as the people directory lists them, AI agents among them, or @ember, before
- * the directory lists anyone. A bot's avatar is a circle wherever it shows, so bots stand apart from the
- * people around them.
+ * the directory lists anyone. Integration bots keep their circular avatars.
  */
 export const isBot = (user: User, listed: DirectoryUser | undefined) => listed?.role === "bot" || isAgent(listed ?? user);
 
@@ -47,7 +46,7 @@ interface Props {
   /** Someone, with their avatar's address where it's known, as the directory lists it. */
   user: User & Partial<Pick<DirectoryUser, "avatarUrl" | "avatarInvertDark" | "aiOwner" | "inheritsAvatar">>;
   className?: string;
-  /** Whether a person's avatar is a square with rounded corners, as messages show people. A bot's is a circle all the same. */
+  /** Whether a person's avatar is a square with rounded corners, as messages show people. Personal AIs follow the same corners. */
   square?: boolean;
   /** Whether the image waits until it's scrolled near, as the people lists' do. */
   lazy?: boolean;
@@ -67,7 +66,7 @@ export function BotMark({ top = false, compact = false }: { top?: boolean; compa
           ? "start-full top-1/2 ms-[3px] size-[1em] min-h-3.5 min-w-3.5 -translate-y-1/2"
           : top
             ? "-top-0.5 -start-0.5 size-6"
-            : "-end-[6%] -bottom-[6%] size-[52%] min-h-3 min-w-3",
+            : "-end-[6%] -top-[6%] size-[52%] min-h-3 min-w-3",
       )}
     />
   );
@@ -79,8 +78,7 @@ export function BotMark({ top = false, compact = false }: { top?: boolean; compa
  * loads, or if it can't, or neither gives one, their initials show as the Worker would draw them. Once a
  * picture has loaded, nothing's drawn behind it, so one that's see-through, as a logo often is, shows
  * what's around it there. A photo that isn't square covers it, as Campfire's `.avatar img` does. Messages
- * show people as squares with 6px corners, and the rail and presence as circles; a bot, @ember among
- * them, is a circle everywhere.
+ * show people as squares with 6px corners, and the rail and presence as circles; personal AIs use the same shape with a border and badge.
  */
 export function UserAvatar({ user, className, square = false, lazy = false, label, compact }: Props) {
   const people = useContext(PeopleContext);
@@ -107,16 +105,22 @@ export function UserAvatar({ user, className, square = false, lazy = false, labe
         "inline-block size-9 shrink-0 select-none bg-cover object-cover",
         square ? "rounded-[6px]" : "rounded-full",
         invertDark && "dark:invert",
-        personal ? "size-full" : className,
-        // Last, so a bot's stays a circle whatever corners the place gives people's.
-        isBot(user, listed) && "rounded-full",
+        personal ? "size-full rounded-[inherit]" : className,
+        !personal && isBot(user, listed) && "rounded-full",
       )}
       style={loaded ? undefined : { backgroundImage: `url("${placeholder}")` }}
     />
   );
   if (!personal) return image;
   return (
-    <span className={cn("relative inline-block size-9 shrink-0", className, "ai-face rounded-full", compact && "me-[calc(max(1em,0.875rem)+3px)]")}>
+    <span
+      className={cn(
+        "ai-face relative inline-block size-9 shrink-0",
+        square ? "rounded-[6px]" : "rounded-full",
+        className,
+        compact && "me-[calc(max(1em,0.875rem)+3px)]",
+      )}
+    >
       {image}
       <BotMark compact={compact} />
     </span>
@@ -167,7 +171,7 @@ export function AvatarLink({ user, className, square = false, lazy, label, reach
         square ? "rounded-[6px]" : "rounded-full",
         TOUCH_REACH[reach],
         className,
-        isBot(user, listed) && "rounded-full",
+        !(listed ?? user).aiOwner && isBot(user, listed) && "rounded-full",
       )}
     >
       <UserAvatar user={user} compact={compact} square={square} lazy={lazy} label={label} className="size-full" />

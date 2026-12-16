@@ -940,7 +940,7 @@ export class ChatRoom extends DurableObject<Env> {
     markup: string,
     cards: Card[] = [],
     threadId?: string,
-    reply?: { source?: string | null; recipient?: string },
+    reply?: { source?: string | null; recipient?: string; inRoom?: boolean },
   ): Promise<Message | string | null> {
     return this.serially(async () => {
       const now = new Date().toISOString();
@@ -950,13 +950,15 @@ export class ChatRoom extends DurableObject<Env> {
       if (ownerId && reply) {
         const id = reply.source === undefined ? await store.onlyPendingReply(bot.id) : reply.source;
         const source = id ? await this.findUndeleted(store, id) : null;
-        if (reply.source) threadId ??= source?.parentId;
-        if (source && (!reply.recipient || source.creator.id === reply.recipient) &&
-            (threadId === source.parentId || (!source.parentId && threadId === source.id))) {
-          finished = source.aiActivity?.find((entry) => entry.bot.id === bot.id && !entry.finishedAt);
+        if (source && (!reply.recipient || source.creator.id === reply.recipient)) {
+          const root = source.parentId ?? source.id;
+          if (!threadId || threadId === root) {
+            finished = source.aiActivity?.find((entry) => entry.bot.id === bot.id && !entry.finishedAt);
+            if (finished && !reply.inRoom) threadId = root;
+          }
         }
         if (reply.source && !finished) return "No pending ping for this AI in that conversation.";
-        const target = reply.recipient ?? (roomId === COMMON_ROOM && reply.source ? source?.creator.id : undefined);
+        const target = reply.recipient ?? (roomId === COMMON_ROOM && reply.inRoom ? source?.creator.id : undefined);
         if (target) markup = `<p><action-text-attachment sgid="${mentionSgid(target)}" content-type="${MENTION_CONTENT_TYPE}"></action-text-attachment></p>` + markup;
       }
       const inThread = threadId === undefined ? undefined : await this.inThread(store, threadId, false);
@@ -1043,7 +1045,19 @@ export class ChatRoom extends DurableObject<Env> {
     });
   }
 
-  private async updateAiActivity(store: MessageStore, message: Message, entry: AiActivity, step: "deliver" | "start" | "cancel"): Promise<Message> {
+  async acknowledgeAi(roomId: RoomId, messageId: string, { bot, ownerId, authorizedAt }: BotAccess) {
+    return this.serially(async () => {
+      if (!ownerId || await this.revocationsFor(roomId).refuse([bot.id, ownerId], authorizedAt)) return false;
+      const store = this.storeFor(roomId);
+      const message = await this.findUndeleted(store, messageId);
+      const entry = message?.aiActivity?.find((item) => item.bot.id === bot.id);
+      if (!message || !entry) return false;
+      if (!entry.finishedAt) await this.updateAiActivity(store, message, { ...entry, finishedAt: new Date().toISOString() }, "finish");
+      return true;
+    });
+  }
+
+  private async updateAiActivity(store: MessageStore, message: Message, entry: AiActivity, step: "deliver" | "start" | "finish" | "cancel"): Promise<Message> {
     const seq = await store.trackAi(entry, step);
     const previous = message.aiActivity ?? [];
     const aiActivity = step === "deliver" ? [...previous, entry]
@@ -2192,7 +2206,7 @@ export class ChatRoom extends DurableObject<Env> {
             const response = await fetch(webhook.url, {
               method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ event: "ember.message", room: roomId, id: message.id, thread: message.parentId, sender: delivery.author.id }),
+              body: JSON.stringify({ event: "ember.message", room: roomId, id: message.id, thread: message.parentId, sender: delivery.author.id, threadUpdate: delivery.threadUpdate }),
             }).catch(() => { throw new WebhookError("T3 webhook failed"); });
             await response.body?.cancel();
             if (!response.ok) throw new WebhookError(`T3 returned ${response.status}`);

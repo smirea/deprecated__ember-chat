@@ -1132,13 +1132,15 @@ export class MessageStore {
     return row && !row.ai_status ? toBoost(row) : null;
   }
 
-  async trackAi(activity: AiActivity, step: "deliver" | "start" | "cancel"): Promise<number> {
+  async trackAi(activity: AiActivity, step: "deliver" | "start" | "finish" | "cancel"): Promise<number> {
     const { id, messageId, bot, deliveringAt, startedAt } = activity;
     const write = step === "deliver"
       ? statement(DELIVER_TO_AI, id, this.roomId, messageId, bot.id, bot.name, deliveringAt)
       : step === "start"
         ? statement(START_AI_REPLY, startedAt!, this.roomId, id)
-        : statement(`DELETE FROM boosts WHERE room_id = ? AND id = ?`, this.roomId, id);
+        : step === "finish"
+          ? statement(FINISH_AI_REPLY, activity.finishedAt!, this.roomId, id)
+          : statement(`DELETE FROM boosts WHERE room_id = ? AND id = ?`, this.roomId, id);
     return this.change((seq) => [write, this.numbered(messageId, seq), logIndexing(this.roomId, messageId)]);
   }
 
