@@ -14,7 +14,7 @@ const { MIGRATIONS } = await import("../apps/worker/src/migrations");
 const { AVATAR_OWNER, MESSAGE_BOTS, BOT_WEBHOOK, MENTIONABLE_MEMBERS } = await import("../apps/worker/src/workspace-store");
 const { AI_CLAIM, AI_PROVISION, AI_RECORD, AI_ROOM, AI_HANDLE_TAKEN, AI_TARGET } = await import("../apps/worker/src/personal-ai-store");
 const { UNDELIVERED_EVENTS } = await import("../apps/worker/src/room-log");
-const { MESSAGE_BY_ID, NEWEST_MESSAGES, NEWEST_REPLIES, DELIVER_TO_AI, PENDING_REPLIES, START_AI_REPLY, FINISH_AI_REPLY } = await import("../apps/worker/src/store");
+const { MESSAGE_BY_ID, NEWEST_MESSAGES, NEWEST_REPLIES, DELIVER_TO_AI, PENDING_REPLIES, START_AI_REPLY, FINISH_AI_REPLY, FAIL_AI_REPLY } = await import("../apps/worker/src/store");
 
 for (const upgrade of [false, true]) {
   const db = new Database(":memory:");
@@ -58,7 +58,7 @@ for (const upgrade of [false, true]) {
   }
   const deliveries = room.query("EXPLAIN QUERY PLAN " + UNDELIVERED_EVENTS).all() as { detail: string }[];
   assert.ok(!deliveries.some(({ detail }) => /^SCAN (room_events|messages|thread)\b/.test(detail)), JSON.stringify(deliveries));
-  for (const sql of [MESSAGE_BY_ID, NEWEST_MESSAGES, NEWEST_REPLIES, PENDING_REPLIES, START_AI_REPLY, FINISH_AI_REPLY]) {
+  for (const sql of [MESSAGE_BY_ID, NEWEST_MESSAGES, NEWEST_REPLIES, PENDING_REPLIES, START_AI_REPLY, FINISH_AI_REPLY, FAIL_AI_REPLY]) {
     const plan = room.query("EXPLAIN QUERY PLAN " + sql).all() as { detail: string }[];
     assert.ok(plan.some(({ detail }) => detail.startsWith("SEARCH boosts ")), JSON.stringify(plan));
     assert.ok(!plan.some(({ detail }) => /^SCAN (boosts|messages|replies|later|latest|parents)\b/.test(detail)), JSON.stringify(plan));

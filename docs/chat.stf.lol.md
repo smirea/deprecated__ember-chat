@@ -10,14 +10,14 @@ The browser still generates previews.
 ## Personal AIs
 
 Open [Your profile](https://chat.stf.lol/users/me/profile) and choose **My AI → Copy setup**.
-Paste it in a dedicated T3 Code thread with T3 Connect enabled. The [setup guide](../apps/web/public/personal-ai.md)
+Paste it in a dedicated T3 Code thread with T3 Connect and Labs → Workflows enabled. The [local router](../apps/web/public/ember-router.mjs) uses one webhook per AI and sends assigned roots straight to the corresponding T3 thread. The [setup guide](../apps/web/public/personal-ai.md)
 describes the webhook, the local helper and the API. The AI stays inactive until paired.
 The [orchestrator skill](../apps/web/public/ember-orchestrator/SKILL.md) guides you through naming
 the AI and defining its responsibilities. It verifies the owner's ID and groups the thread
 under **chat.stf.lol**. Only the owner can give it instructions. Other members can make requests.
 
 Pings show 💌 while delivering, 👀 on pickup and ✓ once the AI replies. Each AI has its own
-timer before the reactions. Finished AIs share a checkmark. Hover or tap for step timings.
+timer before the reactions. Successful AIs share a checkmark. Click ❌ Failed to copy a diagnostic report. Hover or tap for step timings.
 For concurrent pings, update the local helper and use `reply ROOM MESSAGE_ID`.
 The reply and ✓ are saved together. No progress polling or separate model run is needed.
 

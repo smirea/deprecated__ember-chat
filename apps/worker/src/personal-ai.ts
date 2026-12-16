@@ -48,8 +48,8 @@ function messageOf({ id, aiActivity, mentions, creator, createdAt, plainText, pa
   if (deleted) return { id, deleted };
   const sender = creator.id === ownerId ? "owner" : creator.id === botId ? "self" : "other";
   const activity = aiActivity?.find((entry) => entry.bot.id === botId);
-  const status = !activity ? undefined : activity.finishedAt ? "done" : activity.startedAt ? "working" : "delivering";
-  return { id, status, creator, sender, mentioned: mentions.some((user) => user.id === botId), createdAt, text: plainText, parentId, file: attachment?.name };
+  const status = !activity ? undefined : activity.failure ? "failed" : activity.finishedAt ? "done" : activity.startedAt ? "working" : "delivering";
+  return { id, status, failure: activity?.failure, creator, sender, mentioned: mentions.some((user) => user.id === botId), createdAt, text: plainText, parentId, file: attachment?.name };
 }
 
 export async function agentApi(request: Request, env: Env, path: string) {
@@ -73,7 +73,7 @@ export async function agentApi(request: Request, env: Env, path: string) {
       hook.password ||
       hook.search ||
       hook.hash ||
-      !/^\/(?:api\/hooks|v1\/hooks\/[a-f0-9]{16})\/(?:[\w-]|%3A|:)+\/[\w.-]+$/i.test(hook.pathname)
+      !/^\/(?:api\/hooks|v1\/hooks\/[a-f0-9]{16})\/(?:wf-[\w-]+\.[\w-]+|(?:[\w-]|%3A|:)+)\/[\w.-]+$/i.test(hook.pathname)
     )
       return fail("Use the webhook URL from T3 Code.");
     if (!(isLoopback(url) && isLoopback(hook) && hook.protocol === "http:")) {
@@ -98,7 +98,15 @@ export async function agentApi(request: Request, env: Env, path: string) {
     const access = await ws.aiAccess(token);
     return access && typeof access !== "string" ? json(access) : fail("Reconnect your AI.", 401);
   }
-  if (write && path === "/ai/v1/seen") {
+  if (write && (path === "/ai/v1/seen" || path === "/ai/v1/failed")) {
+    const reasons = new Map([
+      ["unavailable", "The T3 orchestrator is closed or waiting for input"],
+      ["dispatch", "T3 couldn’t accept the message"],
+      ["agent", "The T3 agent stopped before replying"],
+      ["timeout", "The T3 agent timed out before replying"],
+    ]);
+    const failure = path === "/ai/v1/failed" ? reasons.get(field("reason")) : undefined;
+    if (path === "/ai/v1/failed" && !failure) return fail("Unknown failure reason.");
     const room = field("room");
     const id = field("id");
     if (!room || !id) return fail("Specify a room and message.");
@@ -106,8 +114,8 @@ export async function agentApi(request: Request, env: Env, path: string) {
     if (!access || typeof access === "string" || !access.authorizedAt || !access.roomId) return fail("Unknown conversation.", 403);
     const handled = await env.CHAT_ROOM.getByName(room).acknowledgeAi(room, id, {
       bot: access.bot, ownerId: access.ownerId, authorizedAt: access.authorizedAt,
-    });
-    return handled ? json({ status: "done" }) : fail("Unknown delivery.", 404);
+    }, failure ? { message: failure, ...(/^[a-f0-9]{32}$/.test(field("runId")) && { runId: field("runId") }) } : undefined);
+    return handled ? json({ status: failure ? "failed" : "done" }) : fail("Unknown delivery.", 404);
   }
   const download = path === "/ai/v1/file" && request.method === "GET";
   if (!download && (path !== "/ai/v1/messages" || (!write && request.method !== "GET"))) return fail("Unknown operation", 404);
@@ -141,11 +149,18 @@ export async function agentApi(request: Request, env: Env, path: string) {
     return json({ room: roomId, message: messageOf(result, access.ownerId, access.bot.id) }, 201);
   }
   const id = field("id");
+  const delivery = !download && field("delivery") === "1";
+  if (delivery && !id) return fail("Specify a message ID.");
   const page = id || thread ? null : await chat.outsidePage(roomId, { before: field("before") || undefined });
-  const messages = id ? [await chat.aiMessage(roomId, id, download ? undefined : access.bot.id)] : thread ? await chat.botThread(roomId, thread) : page?.messages;
+  const messages = id ? [await chat.aiMessage(roomId, id, download || delivery ? undefined : access.bot.id)] : thread ? await chat.botThread(roomId, thread) : page?.messages;
   if (!messages?.every((m): m is Message => !!m)) return fail("Unknown message or thread.", 404);
   const current = await ws.aiAccess(token, roomId);
   if (!current || typeof current === "string") return fail("Access changed.", 403);
+  if (delivery) {
+    const message = messages[0]!;
+    const entry = message.aiActivity?.find((item) => item.bot.id === access.bot.id);
+    return json({ root: message.parentId ?? message.id, pending: !!entry && !entry.finishedAt && !message.deleted && message.creator.id !== access.bot.id });
+  }
   if (download) {
     const attachment = messages[0]?.attachment;
     const address = attachment && fileAddressOf(new URL(attachment.url, url).pathname);

@@ -27,7 +27,7 @@ async function call(path, data) {
 }
 
 if (action === "connect") {
-  const { ownerId, name, mission, webhookUrl } = pairing;
+  const { ownerId, name, mission, webhookUrl, orchestrator } = pairing;
   const guided = ownerId !== undefined || mission !== undefined || name !== undefined;
   if (guided && (!ownerId || typeof mission !== "string" || !mission.trim() || mission.length > 4000))
     throw Error("Provide ownerId and a mission of up to 4,000 characters");
@@ -36,7 +36,7 @@ if (action === "connect") {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const tmp = file + "." + crypto.randomUUID();
-  writeFileSync(tmp, JSON.stringify({ ...identity, mission: mission?.trim(), token }), { mode: 0o600, flag: "wx" });
+  writeFileSync(tmp, JSON.stringify({ ...identity, mission: mission?.trim(), orchestrator, token }), { mode: 0o600, flag: "wx" });
   renameSync(tmp, file);
   console.log(JSON.stringify(identity));
 } else if (action === "brief") {

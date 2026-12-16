@@ -109,7 +109,7 @@ export function MessageBoosts({ message, me, threaded, actions, customizing, cus
         threaded ? "touch:pr-1.5" : "touch:pr-[38px]",
       )}
     >
-      {!!message.aiActivity?.length && <AiProgress activity={message.aiActivity} />}
+      {!!message.aiActivity?.length && <AiProgress message={message} />}
       <ul aria-label="Reactions" className="flex flex-wrap gap-x-[0.4ch] empty:hidden">
         {groupBoosts(message.boosts).map((group) => (
           <BoostChip key={group.content} group={group} me={me} onToggle={actions && (() => toggle(group))} />

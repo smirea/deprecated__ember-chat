@@ -92,7 +92,7 @@ interface ReplierRow extends User {
 }
 
 interface BoostRow {
-  ai_status?: "delivering" | "working" | "done" | null;
+  ai_status?: "delivering" | "working" | "done" | "failed" | null;
   ai_started_at?: string | null;
   ai_finished_at?: string | null;
   id: string;
@@ -151,6 +151,7 @@ export const DELIVER_TO_AI = `INSERT INTO boosts (id, room_id, message_id, boost
   VALUES (?, ?, ?, ?, ?, '', ?, 'delivering')`;
 export const PENDING_REPLIES = `SELECT message_id FROM boosts WHERE room_id = ? AND booster_id = ? AND ai_status = 'working' LIMIT 2`;
 export const START_AI_REPLY = `UPDATE boosts SET ai_status = 'working', ai_started_at = ? WHERE room_id = ? AND id = ?`;
+export const FAIL_AI_REPLY = `UPDATE boosts SET ai_status = 'failed', content = ?, ai_finished_at = ? WHERE room_id = ? AND id = ?`;
 export const FINISH_AI_REPLY = `UPDATE boosts SET ai_status = 'done', ai_finished_at = ? WHERE room_id = ? AND id = ?`;
 
 /**
@@ -285,6 +286,7 @@ function toMessage(row: MessageRow): Message {
       bot: boost.booster,
       deliveringAt: boost.createdAt,
       ...(item.ai_started_at && { startedAt: item.ai_started_at }),
+      ...(item.ai_status === "failed" && { failure: JSON.parse(item.content) as AiActivity["failure"] }),
       ...(item.ai_finished_at && { finishedAt: item.ai_finished_at }),
     });
   }
@@ -1132,15 +1134,15 @@ export class MessageStore {
     return row && !row.ai_status ? toBoost(row) : null;
   }
 
-  async trackAi(activity: AiActivity, step: "deliver" | "start" | "finish" | "cancel"): Promise<number> {
+  async trackAi(activity: AiActivity, step: "deliver" | "start" | "finish"): Promise<number> {
     const { id, messageId, bot, deliveringAt, startedAt } = activity;
     const write = step === "deliver"
       ? statement(DELIVER_TO_AI, id, this.roomId, messageId, bot.id, bot.name, deliveringAt)
       : step === "start"
         ? statement(START_AI_REPLY, startedAt!, this.roomId, id)
-        : step === "finish"
-          ? statement(FINISH_AI_REPLY, activity.finishedAt!, this.roomId, id)
-          : statement(`DELETE FROM boosts WHERE room_id = ? AND id = ?`, this.roomId, id);
+        : activity.failure
+          ? statement(FAIL_AI_REPLY, JSON.stringify(activity.failure), activity.finishedAt!, this.roomId, id)
+          : statement(FINISH_AI_REPLY, activity.finishedAt!, this.roomId, id);
     return this.change((seq) => [write, this.numbered(messageId, seq), logIndexing(this.roomId, messageId)]);
   }
 

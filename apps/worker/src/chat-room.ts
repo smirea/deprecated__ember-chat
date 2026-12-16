@@ -1045,23 +1045,22 @@ export class ChatRoom extends DurableObject<Env> {
     });
   }
 
-  async acknowledgeAi(roomId: RoomId, messageId: string, { bot, ownerId, authorizedAt }: BotAccess) {
+  async acknowledgeAi(roomId: RoomId, messageId: string, { bot, ownerId, authorizedAt }: BotAccess, failure?: AiActivity["failure"]) {
     return this.serially(async () => {
       if (!ownerId || await this.revocationsFor(roomId).refuse([bot.id, ownerId], authorizedAt)) return false;
       const store = this.storeFor(roomId);
       const message = await this.findUndeleted(store, messageId);
       const entry = message?.aiActivity?.find((item) => item.bot.id === bot.id);
       if (!message || !entry) return false;
-      if (!entry.finishedAt) await this.updateAiActivity(store, message, { ...entry, finishedAt: new Date().toISOString() }, "finish");
+      if (!entry.finishedAt) await this.updateAiActivity(store, message, { ...entry, ...(failure && { failure }), finishedAt: new Date().toISOString() }, "finish");
       return true;
     });
   }
 
-  private async updateAiActivity(store: MessageStore, message: Message, entry: AiActivity, step: "deliver" | "start" | "finish" | "cancel"): Promise<Message> {
+  private async updateAiActivity(store: MessageStore, message: Message, entry: AiActivity, step: "deliver" | "start" | "finish"): Promise<Message> {
     const seq = await store.trackAi(entry, step);
     const previous = message.aiActivity ?? [];
     const aiActivity = step === "deliver" ? [...previous, entry]
-      : step === "cancel" ? previous.filter((item) => item.id !== entry.id)
       : previous.map((item) => item.id === entry.id ? entry : item);
     const updated = { ...message, aiActivity };
     this.broadcast({ type: "message.updated", message: updated, seq });
@@ -2207,14 +2206,17 @@ export class ChatRoom extends DurableObject<Env> {
               method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ event: "ember.message", room: roomId, id: message.id, thread: message.parentId, sender: delivery.author.id, threadUpdate: delivery.threadUpdate }),
-            }).catch(() => { throw new WebhookError("T3 webhook failed"); });
+            }).catch((cause) => {
+              throw new WebhookError(cause?.name === "TimeoutError" ? "T3 webhook timed out after 10 seconds" : "Couldn’t reach the T3 webhook");
+            });
             await response.body?.cancel();
             if (!response.ok) throw new WebhookError(`T3 returned ${response.status}`);
           } catch (error) {
             await this.serially(async () => {
               const current = await this.findUndeleted(store, message.id);
               if (current?.aiActivity?.some((entry) => entry.id === marker.id && !entry.startedAt && !entry.finishedAt)) {
-                await this.updateAiActivity(store, current, marker, "cancel");
+                const failure = error instanceof WebhookError ? error.message : "T3 webhook failed";
+                await this.updateAiActivity(store, current, { ...marker, failure: { message: failure }, finishedAt: new Date().toISOString() }, "finish");
               }
             });
             throw error;

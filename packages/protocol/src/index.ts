@@ -1985,6 +1985,7 @@ export interface AiActivity {
   deliveringAt: string;
   startedAt?: string;
   finishedAt?: string;
+  failure?: { message: string; runId?: string };
 }
 
 export interface Message {
