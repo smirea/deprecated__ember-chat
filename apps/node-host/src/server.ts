@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import http, {
   STATUS_CODES,
   type IncomingMessage,
@@ -1912,16 +1913,17 @@ export async function createNodeServer(options?: NodeServerOptions): Promise<Nod
         // If the Worker/asset handler returned early before the client finished
         // streaming its request body (e.g., 413 BodyTooLarge or 411 Length Required),
         // cancel the unlocked Web stream (detaching its backpressure listener) before
-        // draining `req` and forcing `Connection: close` so the TCP socket never
-        // deadlocks or desyncs subsequent keep-alive requests.
+        // draining `req`. Closing a draining socket can reset the client mid-write
+        // before it sees the rejection. Bound the drain in case the client stalls.
         let forceCloseConnection = false;
         if (!req.complete && !req.readableEnded) {
           forceCloseConnection = true;
           if (!webRequest.body?.locked) {
             await webRequest.body?.cancel().catch(() => {});
             if (!req.readableEnded && !req.destroyed) {
-              req.on("data", () => {});
+              const drained = once(req, "end", { signal: AbortSignal.timeout(250) });
               req.resume();
+              await drained.catch(() => {});
             }
           }
         }
