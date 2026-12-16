@@ -6189,7 +6189,7 @@ export class Workspace extends DurableObject<Env> {
       if (claim) await this.db.run("UPDATE personal_ai SET claim = ?, expires = ? WHERE owner_id = ?", await tokenDigest(claim, this.env.SESSION_SECRET), Date.now() + 900_000, user.id);
       const picture = ai.custom_avatar ? await this.store.person(ai.id) : await this.store.person(user.id);
       return {
-        id: ai.id, handle, name, ownerId: ai.owner_id, active: !!ai.connected_at && ai.status === 0,
+        id: ai.id, handle, name, ownerId: ai.owner_id, ownerHandle: ai.username, active: !!ai.connected_at && ai.status === 0,
         customAvatar: !!ai.custom_avatar, avatarUrl: picture ? (await this.directoryUser(picture)).avatarUrl : null,
         ...(claim && { claim }), ...(change === "token" && { token: await aiToken(this.env.SESSION_SECRET, ai) }),
       };
@@ -6224,7 +6224,7 @@ export class Workspace extends DurableObject<Env> {
         statement("UPDATE personal_ai SET connected_at = ?, claim = NULL, expires = NULL WHERE owner_id = ?", now, ai.owner_id),
       ]);
       await this.publishPerson(ai.id);
-      return { id: ai.id, handle, name, ownerId: ai.owner_id, token: await aiToken(secret, ai) };
+      return { id: ai.id, handle, name, ownerId: ai.owner_id, ownerHandle: ai.username, token: await aiToken(secret, ai) };
     });
   }
 
@@ -6258,7 +6258,7 @@ export class Workspace extends DurableObject<Env> {
       if (!roomId) {
         const shared = (await this.store.roomsFor(ai.owner_id)).rooms;
         const own = (await this.store.roomsFor(ai.id)).rooms.filter((r) => r.kind === "direct");
-        return { bot, ownerId: ai.owner_id, rooms: [...shared, ...own].map(r => r.kind === "direct" ? { id: r.id, kind: r.kind, members: r.members } : { id: r.id, kind: r.kind, name: r.name }) };
+        return { bot, ownerId: ai.owner_id, ownerHandle: ai.username, rooms: [...shared, ...own].map(r => r.kind === "direct" ? { id: r.id, kind: r.kind, members: r.members } : { id: r.id, kind: r.kind, name: r.name }) };
       }
       const access = await this.db.all<{kind: string; peer: number}>(AI_ROOM, roomId, ai.owner_id, ai.id);
       if (!access[0]) return null;

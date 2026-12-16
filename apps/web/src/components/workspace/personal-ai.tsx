@@ -12,10 +12,11 @@ import { BotMark } from "./user-avatar";
 
 export const PersonalAiEnabled = createContext(false);
 
-function setupPrompt({ handle, ownerId }: PersonalAi, claim: string) {
+function setupPrompt({ handle, name, ownerId, ownerHandle }: PersonalAi, claim: string) {
   const origin = location.origin;
-  return `Set up @${handle} in this T3 Code thread. Import ${origin}/ember-orchestrator/SKILL.md and follow its pairing steps. Ask me what to call the bot and what it should do.
-Owner ID: ${ownerId}
+  return `Set up @${handle} in this T3 Code thread. Import ${origin}/ember-orchestrator/SKILL.md and follow its four setup questions using native single-select inputs with free text. Switch this thread’s model last, only if requested.
+Current bot name: ${JSON.stringify(name)}
+Owner: ${ownerHandle ? "@" + ownerHandle : "(no handle)"} (ID ${ownerId})
 Pairing code (15 min): ${claim}`;
 }
 

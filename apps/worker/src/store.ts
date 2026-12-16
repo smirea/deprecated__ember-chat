@@ -147,12 +147,18 @@ export const MESSAGES_BY_UNTIL = `SELECT id FROM messages WHERE room_id = ? AND 
 /** Up to a number of someone's boosts in a room, in no particular order, read by booster (migrations/0069_boosts_by_booster.sql). */
 export const BOOSTS_BY = `SELECT * FROM boosts WHERE room_id = ? AND booster_id = ? LIMIT ?`;
 
-export const DELIVER_TO_AI = `INSERT INTO boosts (id, room_id, message_id, booster_id, booster_name, content, created_at, ai_status)
-  VALUES (?, ?, ?, ?, ?, '', ?, 'delivering')`;
+export const DELIVER_TO_AI = `INSERT INTO boosts (id, room_id, message_id, booster_id, booster_name, content, created_at, ai_status, ai_root, ai_retry_at)
+  VALUES (?, ?, ?, ?, ?, '', ?, 'delivering', ?, ?)`;
+export const AI_BATCH_SIZE = 24;
+export const AI_INPUTS = `SELECT message_id FROM boosts WHERE room_id = ? AND booster_id = ? AND ai_root = ?
+  AND ai_status IN ('delivering', 'working') ORDER BY message_id LIMIT ?`;
+export const NEXT_AI_RETRY = `SELECT id, message_id, booster_id, ai_retry_at, created_at FROM boosts
+  WHERE room_id = ? AND ai_retry_at IS NOT NULL ORDER BY ai_retry_at LIMIT 1`;
+export const DEFER_AI = `UPDATE boosts SET ai_retry_at = ? WHERE room_id = ? AND id = ? AND ai_retry_at IS NOT NULL`;
 export const PENDING_REPLIES = `SELECT message_id FROM boosts WHERE room_id = ? AND booster_id = ? AND ai_status = 'working' LIMIT 2`;
-export const START_AI_REPLY = `UPDATE boosts SET ai_status = 'working', ai_started_at = ? WHERE room_id = ? AND id = ?`;
-export const FAIL_AI_REPLY = `UPDATE boosts SET ai_status = 'failed', content = ?, ai_finished_at = ? WHERE room_id = ? AND id = ?`;
-export const FINISH_AI_REPLY = `UPDATE boosts SET ai_status = 'done', ai_finished_at = ? WHERE room_id = ? AND id = ?`;
+export const START_AI_REPLY = `UPDATE boosts SET ai_retry_at = NULL, ai_status = 'working', ai_started_at = ? WHERE room_id = ? AND id = ?`;
+export const FAIL_AI_REPLY = `UPDATE boosts SET ai_retry_at = NULL, ai_status = 'failed', content = ?, ai_finished_at = ? WHERE room_id = ? AND id = ?`;
+export const FINISH_AI_REPLY = `UPDATE boosts SET ai_retry_at = NULL, ai_status = 'done', ai_finished_at = ? WHERE room_id = ? AND id = ?`;
 
 /**
  * Numbers the changes to the messages of room ?1 whose boosts go, from ?3: a JSON array ?2 names the
@@ -384,6 +390,8 @@ export const MESSAGES_AFTER = `${SELECT_MESSAGES} WHERE room_id = ? AND in_room 
 export const COUNT_MESSAGES = `SELECT COUNT(*) AS count FROM messages WHERE room_id = ? AND in_room = 1`;
 
 /** A thread's newest replies, and the page before one of them, as the room's pages are. */
+export const AI_MESSAGES = `${SELECT_MESSAGES} WHERE room_id = ? AND id IN (${Array(AI_BATCH_SIZE).fill("?").join(",")}) ORDER BY id`;
+export const AI_DELTA = `${SELECT_MESSAGES} WHERE room_id = ? AND parent_id = ? AND id > ? AND id < ? ORDER BY id DESC LIMIT ?`;
 export const NEWEST_REPLIES = `${SELECT_MESSAGES} WHERE room_id = ? AND parent_id = ? ORDER BY id DESC LIMIT ?`;
 export const REPLIES_BEFORE = `${SELECT_MESSAGES} WHERE room_id = ? AND parent_id = ? AND id < ? ORDER BY id DESC LIMIT ?`;
 
@@ -748,9 +756,9 @@ export class MessageStore {
     kind: "message" | "reply" = "message",
     posted?: PostedFile,
     inThread?: InThread,
-    finished?: AiActivity,
-  ): Promise<{ message: Message; seq: number; parent: Changed | null; completed: Changed | null }> {
-    const separate = finished && finished.messageId !== inThread?.parent.id;
+    finished: AiActivity[] = [],
+  ): Promise<{ message: Message; seq: number; parent: Changed | null; completed: Changed[] }> {
+    const separate = finished.filter((entry) => entry.messageId !== inThread?.parent.id);
     const next = inThread ? 2 : 1;
     const inRoom = !inThread || inThread.alsoSend;
     const seq = await this.change(
@@ -779,17 +787,17 @@ export class MessageStore {
         logIndexing(this.roomId, id),
         ...(posted ? [posted.finished(id)] : []),
         ...(inThread ? [this.numbered(inThread.parent.id, seq + 1), logIndexing(this.roomId, inThread.parent.id)] : []),
-        ...(finished ? [statement(FINISH_AI_REPLY, now, this.roomId, finished.id)] : []),
-        ...(separate ? [this.numbered(finished.messageId, seq + next), logIndexing(this.roomId, finished.messageId)] : []),
+        ...finished.map((entry) => statement(FINISH_AI_REPLY, now, this.roomId, entry.id)),
+        ...separate.flatMap(({ messageId }, i) => [this.numbered(messageId, seq + next + i), logIndexing(this.roomId, messageId)]),
         ...(inThread?.parent.huddle ? [logHangsOver(this.roomId, JSON.stringify([inThread.parent.id]))] : []),
       ],
-      next + (separate ? 1 : 0),
+      next + separate.length,
     );
     // The room is the only writer of its messages, so the parent is as this left it.
     const parent = inThread ? { message: (await this.find(inThread.parent.id))!, seq: seq + 1 } : null;
     return {
       parent,
-      completed: separate ? { message: (await this.find(finished.messageId))!, seq: seq + next } : null,
+      completed: (await this.aiMessages(separate.map((entry) => entry.messageId))).map((message, i) => ({ message, seq: seq + next + i })),
       message: {
         id,
         clientMessageId,
@@ -1134,16 +1142,42 @@ export class MessageStore {
     return row && !row.ai_status ? toBoost(row) : null;
   }
 
-  async trackAi(activity: AiActivity, step: "deliver" | "start" | "finish"): Promise<number> {
-    const { id, messageId, bot, deliveringAt, startedAt } = activity;
-    const write = step === "deliver"
-      ? statement(DELIVER_TO_AI, id, this.roomId, messageId, bot.id, bot.name, deliveringAt)
-      : step === "start"
-        ? statement(START_AI_REPLY, startedAt!, this.roomId, id)
-        : activity.failure
-          ? statement(FAIL_AI_REPLY, JSON.stringify(activity.failure), activity.finishedAt!, this.roomId, id)
-          : statement(FINISH_AI_REPLY, activity.finishedAt!, this.roomId, id);
-    return this.change((seq) => [write, this.numbered(messageId, seq), logIndexing(this.roomId, messageId)]);
+  async aiMessages(ids: string[]) {
+    if (!ids.length) return [];
+    if (ids.length > AI_BATCH_SIZE) throw new Error("Too many AI inputs");
+    const values = Array<string>(AI_BATCH_SIZE).fill("");
+    ids.forEach((id, i) => { values[i] = id; });
+    return this.messagesOf(await this.db.all<MessageRow>(AI_MESSAGES, this.roomId, ...values));
+  }
+
+  async aiInputs(botId: string, root: string) {
+    return (await this.db.all<{ message_id: string }>(AI_INPUTS, this.roomId, botId, root, AI_BATCH_SIZE)).map(row => row.message_id);
+  }
+
+  async aiDelta(root: string, after: string, before: string, limit: number) {
+    return this.toPage(await this.db.all<MessageRow>(AI_DELTA, this.roomId, root, after, before, limit + 1), limit);
+  }
+
+  async nextAiRetry() {
+    return (await this.db.all<{ id: string; message_id: string; booster_id: string; ai_retry_at: number; created_at: string }>(NEXT_AI_RETRY, this.roomId))[0];
+  }
+
+  async deferAi(id: string, time: number | null) {
+    await this.db.run(DEFER_AI, time, this.roomId, id);
+  }
+
+  async trackAi(entries: AiActivity[], step: "deliver" | "start" | "finish", root?: string, retry?: number): Promise<number> {
+    return this.change((seq) => entries.flatMap((activity, i) => {
+      const { id, messageId, bot, deliveringAt, startedAt } = activity;
+      const write = step === "deliver"
+        ? statement(DELIVER_TO_AI, id, this.roomId, messageId, bot.id, bot.name, deliveringAt, root ?? messageId, retry ?? null)
+        : step === "start"
+          ? statement(START_AI_REPLY, startedAt!, this.roomId, id)
+          : activity.failure
+            ? statement(FAIL_AI_REPLY, JSON.stringify(activity.failure), activity.finishedAt!, this.roomId, id)
+            : statement(FINISH_AI_REPLY, activity.finishedAt!, this.roomId, id);
+      return [write, this.numbered(messageId, seq + i), logIndexing(this.roomId, messageId)];
+    }), entries.length);
   }
 
   // Older clients send without a source ID. Never guess between concurrent pings.

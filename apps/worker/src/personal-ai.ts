@@ -1,4 +1,4 @@
-import { MAX_USER_NAME_LENGTH, type Message } from "@ember/protocol";
+import { HISTORY_PAGE_SIZE, MAX_USER_NAME_LENGTH, type Message } from "@ember/protocol";
 import { credentialsOf } from "./auth";
 import { storeAvatar } from "./avatars";
 import { jsonBodyOf } from "./bodies";
@@ -8,6 +8,7 @@ import { pictureFormOf } from "./files/pictures";
 import { fileAddressOf, isSignedAddress, servedFile } from "./files/serving";
 import { isLoopback } from "./loopback";
 import { checkHost, resolveOverHttps } from "./unfurl/guard";
+import { AI_BATCH_SIZE } from "./store";
 import { workspace } from "./workspace";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -98,7 +99,11 @@ export async function agentApi(request: Request, env: Env, path: string) {
     const access = await ws.aiAccess(token);
     return access && typeof access !== "string" ? json(access) : fail("Reconnect your AI.", 401);
   }
-  if (write && (path === "/ai/v1/seen" || path === "/ai/v1/failed")) {
+  const pickup = path === "/ai/v1/pickup";
+  const ids = data && typeof data === "object" && "ids" in data ? data.ids : undefined;
+  if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.length > AI_BATCH_SIZE ||
+      ids.some((id, i) => typeof id !== "string" || !/^[a-z0-9]+$/.test(id) || (i && id <= ids[i - 1])))) return fail("Expected ordered message IDs.");
+  if (write && (pickup || path === "/ai/v1/seen" || path === "/ai/v1/failed")) {
     const reasons = new Map([
       ["unavailable", "The T3 orchestrator is closed or waiting for input"],
       ["dispatch", "T3 couldn’t accept the message"],
@@ -109,13 +114,13 @@ export async function agentApi(request: Request, env: Env, path: string) {
     if (path === "/ai/v1/failed" && !failure) return fail("Unknown failure reason.");
     const room = field("room");
     const id = field("id");
-    if (!room || !id) return fail("Specify a room and message.");
+    if (!room || (!id && !ids)) return fail("Specify a room and message.");
     const access = await ws.aiAccess(token, room);
     if (!access || typeof access === "string" || !access.authorizedAt || !access.roomId) return fail("Unknown conversation.", 403);
-    const handled = await env.CHAT_ROOM.getByName(room).acknowledgeAi(room, id, {
+    const handled = await env.CHAT_ROOM.getByName(room).acknowledgeAi(room, ids ?? [id], {
       bot: access.bot, ownerId: access.ownerId, authorizedAt: access.authorizedAt,
-    }, failure ? { message: failure, ...(/^[a-f0-9]{32}$/.test(field("runId")) && { runId: field("runId") }) } : undefined);
-    return handled ? json({ status: failure ? "failed" : "done" }) : fail("Unknown delivery.", 404);
+    }, pickup, failure ? { message: failure, ...(/^[a-f0-9]{32}$/.test(field("runId")) && { runId: field("runId") }) } : undefined);
+    return handled ? json({ status: pickup ? "working" : failure ? "failed" : "done" }) : fail("Unknown delivery.", 404);
   }
   const download = path === "/ai/v1/file" && request.method === "GET";
   if (!download && (path !== "/ai/v1/messages" || (!write && request.method !== "GET"))) return fail("Unknown operation", 404);
@@ -135,6 +140,7 @@ export async function agentApi(request: Request, env: Env, path: string) {
   if (write) {
     const source = data && typeof data === "object" && "replyTo" in data ? data.replyTo : undefined;
     if (source != null && (typeof source !== "string" || !source.trim())) return fail("Invalid replyTo.");
+    if (ids && (to || ids.at(-1) !== source)) return fail("Reply to the latest input.");
     const inRoom = !!data && typeof data === "object" && "inRoom" in data && data.inRoom === true;
     if (inRoom && (!source || thread || to)) return fail("Use inRoom with a room and replyTo.");
     const result = await chat.createBotMessage(
@@ -143,7 +149,7 @@ export async function agentApi(request: Request, env: Env, path: string) {
       markdownHtml(text),
       [],
       thread || undefined,
-      { source, recipient: access.target, inRoom },
+      { source, recipient: access.target, inRoom, ids },
     );
     if (!result || typeof result === "string") return fail(result || "Unknown thread", 422);
     return json({ room: roomId, message: messageOf(result, access.ownerId, access.bot.id) }, 201);
@@ -151,16 +157,26 @@ export async function agentApi(request: Request, env: Env, path: string) {
   const id = field("id");
   const delivery = !download && field("delivery") === "1";
   if (delivery && !id) return fail("Specify a message ID.");
-  const page = id || thread ? null : await chat.outsidePage(roomId, { before: field("before") || undefined });
-  const messages = id ? [await chat.aiMessage(roomId, id, download || delivery ? undefined : access.bot.id)] : thread ? await chat.botThread(roomId, thread) : page?.messages;
+  if (delivery) {
+    const pending = await chat.aiDelivery(roomId, id, access.bot.id);
+    return pending ? json(pending) : fail("Unknown message.", 404);
+  }
+  const before = field("before");
+  const delta = thread && (url.searchParams.has("after") || field("through"));
+  // IDs are base36. The suffix turns the inclusive snapshot boundary into an exclusive page cursor.
+  const page = id ? null : delta ? await chat.aiHistory(roomId, thread, field("after"), before || field("through") + "~")
+    : thread ? await chat.threadReplies(roomId, thread, before || undefined, HISTORY_PAGE_SIZE)
+    : await chat.outsidePage(roomId, { before: before || undefined });
+  const older = page?.hasMore ? page.messages[0]?.id : null;
+  const messages = id ? [await chat.aiMessage(roomId, id, download ? undefined : access.bot.id)] : page?.messages;
+  if (thread && !id && !delta && !before && messages) {
+    const parent = await chat.aiMessage(roomId, thread);
+    if (!parent || parent.parentId) return fail("Unknown thread.", 404);
+    messages.unshift(parent);
+  }
   if (!messages?.every((m): m is Message => !!m)) return fail("Unknown message or thread.", 404);
   const current = await ws.aiAccess(token, roomId);
   if (!current || typeof current === "string") return fail("Access changed.", 403);
-  if (delivery) {
-    const message = messages[0]!;
-    const entry = message.aiActivity?.find((item) => item.bot.id === access.bot.id);
-    return json({ root: message.parentId ?? message.id, pending: !!entry && !entry.finishedAt && !message.deleted && message.creator.id !== access.bot.id });
-  }
   if (download) {
     const attachment = messages[0]?.attachment;
     const address = attachment && fileAddressOf(new URL(attachment.url, url).pathname);
@@ -169,5 +185,5 @@ export async function agentApi(request: Request, env: Env, path: string) {
     file.headers.set("Cache-Control", "private, no-store");
     return file;
   }
-  return json({ messages: messages.map((message) => messageOf(message, access.ownerId, access.bot.id)), older: page?.hasMore ? page.messages[0]?.id : null });
+  return json({ messages: messages.map((message) => messageOf(message, access.ownerId, access.bot.id)), older });
 }

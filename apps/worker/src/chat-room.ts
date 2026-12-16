@@ -269,7 +269,7 @@ export interface KeptFile {
 
 /** How `ChatRoom.create` posts a message: as a reply, which goes to no bot, as a bot's to a webhook delivery is, with a file, or in a thread. */
 interface Posting {
-  finished?: AiActivity;
+  finished?: AiActivity[];
   kind?: "message" | "reply";
   posted?: PostedFile;
   inThread?: InThread;
@@ -743,6 +743,7 @@ export class ChatRoom extends DurableObject<Env> {
     await this.serially(() => this.ctx.storage.delete(LOGS_DUE));
     // Before the logs are sent, which then send what these post.
     const scheduledRetry = await this.sendDueScheduled(roomId);
+    await this.retryAi(roomId);
     const couriers = this.couriersFor(roomId);
     await Promise.all([couriers.workspace.retry(), couriers.index.retry(), couriers.files.retry(), couriers.hangs.retry()]);
     // Whatever the couriers came to, so that a call is forgotten in time while a delivery keeps failing.
@@ -758,12 +759,13 @@ export class ChatRoom extends DurableObject<Env> {
     // Looked for and forgotten in one turn, so that a call that starts to wait meanwhile, an upload that
     // starts, or a message scheduled, which each set the alarm, isn't left without it.
     const next = await this.serially(async () => {
-      const [unfinished, lateCall, scheduled] = await Promise.all([
+      const [unfinished, lateCall, scheduled, retry] = await Promise.all([
         this.blobsFor(roomId).oldestUnfinished(),
         this.waitingCallsFor(roomId).nextLate(),
         this.nextScheduled(roomId, scheduledRetry),
+        this.storeFor(roomId).nextAiRetry(),
       ]);
-      const next = Math.min(unfinished === null ? Infinity : Date.parse(unfinished) + UNFINISHED_UPLOAD_KEPT_MS, lateCall ?? Infinity, scheduled);
+      const next = Math.min(unfinished === null ? Infinity : Date.parse(unfinished) + UNFINISHED_UPLOAD_KEPT_MS, lateCall ?? Infinity, scheduled, retry?.ai_retry_at ?? Infinity);
       if (next === Infinity) await this.ctx.storage.delete(UNDELIVERED_ROOM);
       return next;
     });
@@ -940,21 +942,26 @@ export class ChatRoom extends DurableObject<Env> {
     markup: string,
     cards: Card[] = [],
     threadId?: string,
-    reply?: { source?: string | null; recipient?: string; inRoom?: boolean },
+    reply?: { source?: string | null; recipient?: string; inRoom?: boolean; ids?: string[] },
   ): Promise<Message | string | null> {
     return this.serially(async () => {
       const now = new Date().toISOString();
       if (await this.revocationsFor(roomId).refuse(ownerId ? [bot.id, ownerId] : [bot.id], authorizedAt)) return null;
       const store = this.storeFor(roomId);
-      let finished: AiActivity | undefined;
+      let finished: AiActivity[] | undefined;
       if (ownerId && reply) {
         const id = reply.source === undefined ? await store.onlyPendingReply(bot.id) : reply.source;
         const source = id ? await this.findUndeleted(store, id) : null;
         if (source && (!reply.recipient || source.creator.id === reply.recipient)) {
           const root = source.parentId ?? source.id;
           if (!threadId || threadId === root) {
-            finished = source.aiActivity?.find((entry) => entry.bot.id === bot.id && !entry.finishedAt);
-            if (finished && !reply.inRoom) threadId = root;
+            const inputs = reply.ids ? await store.aiMessages(reply.ids) : [source];
+            const pending = inputs.flatMap((input) => input.deleted || (input.parentId ?? input.id) !== root ? []
+              : input.aiActivity?.filter((entry) => entry.bot.id === bot.id && !entry.finishedAt) ?? []);
+            if (pending.length === (reply.ids?.length ?? 1) && pending.some(entry => entry.messageId === source.id)) {
+              finished = pending;
+              if (!reply.inRoom) threadId = root;
+            }
           }
         }
         if (reply.source && !finished) return "No pending ping for this AI in that conversation.";
@@ -1045,26 +1052,66 @@ export class ChatRoom extends DurableObject<Env> {
     });
   }
 
-  async acknowledgeAi(roomId: RoomId, messageId: string, { bot, ownerId, authorizedAt }: BotAccess, failure?: AiActivity["failure"]) {
+  async aiDelivery(roomId: RoomId, id: string, botId: UserId) {
+    return this.serially(async () => {
+      const store = this.storeFor(roomId);
+      const message = await this.findUndeleted(store, id);
+      if (!message) return null;
+      const root = message.parentId ?? id;
+      const pending = message.creator.id !== botId && !!message.aiActivity?.some(entry => entry.bot.id === botId && !entry.finishedAt);
+      const ids = pending ? await store.aiInputs(botId, root) : [];
+      return { root, pending, ids };
+    });
+  }
+
+  async aiHistory(roomId: RoomId, root: string, after: string, before: string) {
+    return this.serially(async () => {
+      const store = this.storeFor(roomId);
+      const page = await store.aiDelta(root, after, before, HISTORY_PAGE_SIZE);
+      if (!after && !page.hasMore) {
+        const parent = await store.find(root);
+        if (!parent || parent.parentId) return null;
+        page.messages.unshift(parent);
+      }
+      return page;
+    });
+  }
+
+  async acknowledgeAi(roomId: RoomId, ids: string[], { bot, ownerId, authorizedAt }: BotAccess, pickup: boolean, failure?: AiActivity["failure"]) {
     return this.serially(async () => {
       if (!ownerId || await this.revocationsFor(roomId).refuse([bot.id, ownerId], authorizedAt)) return false;
       const store = this.storeFor(roomId);
-      const message = await this.findUndeleted(store, messageId);
-      const entry = message?.aiActivity?.find((item) => item.bot.id === bot.id);
-      if (!message || !entry) return false;
-      if (!entry.finishedAt) await this.updateAiActivity(store, message, { ...entry, ...(failure && { failure }), finishedAt: new Date().toISOString() }, "finish");
+      const messages = await store.aiMessages(ids);
+      if (messages.length !== ids.length || new Set(messages.map(m => m.parentId ?? m.id)).size !== 1) return false;
+      const now = new Date().toISOString();
+      const changes: { message: Message; entry: AiActivity }[] = [];
+      for (const message of messages) {
+        const entry = message.aiActivity?.find((item) => item.bot.id === bot.id);
+        if (!entry || message.deleted || (entry.finishedAt && (pickup || (!failure && entry.failure)))) return false;
+        if (entry.finishedAt || (pickup && entry.startedAt)) continue;
+        changes.push({ message, entry: pickup ? { ...entry, startedAt: now } : { ...entry, ...(failure && { failure }), finishedAt: now } });
+      }
+      if (changes.length) {
+        const seq = await store.trackAi(changes.map(change => change.entry), pickup ? "start" : "finish");
+        changes.forEach(({ message, entry }, i) => this.broadcastAi(message, entry, seq + i));
+        this.couriersFor(roomId).index.deliver();
+      }
       return true;
     });
   }
 
-  private async updateAiActivity(store: MessageStore, message: Message, entry: AiActivity, step: "deliver" | "start" | "finish"): Promise<Message> {
-    const seq = await store.trackAi(entry, step);
+  private async updateAiActivity(store: MessageStore, message: Message, entry: AiActivity, step: "deliver" | "start" | "finish", retry?: number): Promise<Message> {
+    const seq = await store.trackAi([entry], step, message.parentId ?? message.id, retry);
+    this.couriersFor(store.roomId).index.deliver();
+    return this.broadcastAi(message, entry, seq);
+  }
+
+  private broadcastAi(message: Message, entry: AiActivity, seq: number) {
     const previous = message.aiActivity ?? [];
-    const aiActivity = step === "deliver" ? [...previous, entry]
+    const aiActivity = !previous.some(item => item.id === entry.id) ? [...previous, entry]
       : previous.map((item) => item.id === entry.id ? entry : item);
     const updated = { ...message, aiActivity };
     this.broadcast({ type: "message.updated", message: updated, seq });
-    this.couriersFor(store.roomId).index.deliver();
     return updated;
   }
 
@@ -1736,7 +1783,7 @@ export class ChatRoom extends DurableObject<Env> {
     if (!inThread || inThread.alsoSend) this.seenBy.set(message.id, this.viewersOfNew(inThread));
     this.broadcast({ type: "message.created", message, seq });
     if (parent) this.broadcast({ type: "message.updated", ...parent });
-    if (completed) this.broadcast({ type: "message.updated", ...completed });
+    for (const change of completed) this.broadcast({ type: "message.updated", ...change });
     const couriers = this.couriersFor(store.roomId);
     couriers.workspace.deliver();
     couriers.index.deliver();
@@ -2174,6 +2221,47 @@ export class ChatRoom extends DurableObject<Env> {
     return events.length;
   }
 
+  private async retryAi(roomId: RoomId) {
+    const store = this.storeFor(roomId);
+    const due = await this.serially(() => store.nextAiRetry());
+    if (!due || due.ai_retry_at > Date.now()) return;
+    const delay = Math.min(6 * 3600_000, Math.max(60_000, Date.now() - Date.parse(due.created_at)) * 3);
+    await this.serially(() => store.deferAi(due.id, Date.now() + delay));
+    const hook = await workspace(this.env).botWebhook(roomId, due.booster_id);
+    const message = await this.serially(() => this.findUndeleted(store, due.message_id));
+    if (!hook?.personal || !hook.url.includes("/wf-") || !message) {
+      await this.serially(() => store.deferAi(due.id, null));
+      return;
+    }
+    if (message.aiActivity?.some(entry => entry.id === due.id && !entry.startedAt && !entry.finishedAt)) {
+      await this.notifyAi(hook.url, message, due.id);
+    }
+  }
+
+  private async notifyAi(url: string, message: Message, markerId: string, threadUpdate?: boolean) {
+    const retryable = url.includes("/wf-");
+    try {
+      const response = await fetch(url, {
+        method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "ember.message", room: message.roomId, id: message.id, thread: message.parentId, sender: message.creator.id, threadUpdate }),
+      });
+      await response.body?.cancel();
+      if (response.ok || (retryable && (response.status >= 500 || [408, 429].includes(response.status)))) return;
+      throw new WebhookError(`T3 returned ${response.status}`);
+    } catch (cause) {
+      if (retryable && !(cause instanceof WebhookError)) return;
+      const failure = cause instanceof WebhookError ? cause.message
+        : cause instanceof Error && cause.name === "TimeoutError" ? "T3 webhook timed out after 10 seconds" : "Couldn’t reach the T3 webhook";
+      await this.serially(async () => {
+        const store = this.storeFor(message.roomId);
+        const current = await this.findUndeleted(store, message.id);
+        const entry = current?.aiActivity?.find(item => item.id === markerId && !item.startedAt && !item.finishedAt);
+        if (current && entry) await this.updateAiActivity(store, current, { ...entry, failure: { message: failure }, finishedAt: new Date().toISOString() }, "finish");
+      });
+    }
+  }
+
   /**
    * Delivers a new message to a bot's webhook in its turn: the message as it is by then, to the bot's
    * webhook as the Workspace finds it then, and nothing once either is gone, and posts what the bot says
@@ -2196,31 +2284,14 @@ export class ChatRoom extends DurableObject<Env> {
             const current = await this.findUndeleted(store, message.id);
             if (!current || current.aiActivity?.some((entry) => entry.bot.id === delivery.botId)) return null;
             const entry = { id: sortableId(), messageId: message.id, bot: webhook.bot, deliveringAt: new Date().toISOString() };
-            await this.updateAiActivity(store, current, entry, "deliver");
+            // The T3 workflow deduplicates by room and message. Retry until pickup even after an accepted but lost webhook.
+            const retry = webhook.url.includes("/wf-") ? Date.now() + 60_000 : undefined;
+            if (retry) await this.wakeInTurnAt(roomId, retry);
+            await this.updateAiActivity(store, current, entry, "deliver", retry);
             return entry;
           });
           if (!marker) return;
-          try {
-            // The scheduler log is visible to the T3 environment. Send IDs only.
-            const response = await fetch(webhook.url, {
-              method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ event: "ember.message", room: roomId, id: message.id, thread: message.parentId, sender: delivery.author.id, threadUpdate: delivery.threadUpdate }),
-            }).catch((cause) => {
-              throw new WebhookError(cause?.name === "TimeoutError" ? "T3 webhook timed out after 10 seconds" : "Couldn’t reach the T3 webhook");
-            });
-            await response.body?.cancel();
-            if (!response.ok) throw new WebhookError(`T3 returned ${response.status}`);
-          } catch (error) {
-            await this.serially(async () => {
-              const current = await this.findUndeleted(store, message.id);
-              if (current?.aiActivity?.some((entry) => entry.id === marker.id && !entry.startedAt && !entry.finishedAt)) {
-                const failure = error instanceof WebhookError ? error.message : "T3 webhook failed";
-                await this.updateAiActivity(store, current, { ...marker, failure: { message: failure }, finishedAt: new Date().toISOString() }, "finish");
-              }
-            });
-            throw error;
-          }
+          await this.notifyAi(webhook.url, message, marker.id, delivery.threadUpdate);
           return;
         }
         const keep = (file: ArrivingFile) => this.keepReplyFile(roomId, webhook.bot, file);

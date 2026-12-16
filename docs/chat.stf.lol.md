@@ -13,13 +13,16 @@ Open [Your profile](https://chat.stf.lol/users/me/profile) and choose **My AI �
 Paste it in a dedicated T3 Code thread with T3 Connect and Labs → Workflows enabled. The [local router](../apps/web/public/ember-router.mjs) uses one webhook per AI and sends assigned roots straight to the corresponding T3 thread. The [setup guide](../apps/web/public/personal-ai.md)
 describes the webhook, the local helper and the API. The AI stays inactive until paired.
 The [orchestrator skill](../apps/web/public/ember-orchestrator/SKILL.md) guides you through naming
-the AI and defining its responsibilities. It verifies the owner's ID and groups the thread
-under **chat.stf.lol**. Only the owner can give it instructions. Other members can make requests.
+the AI, choosing its folder permissions, and selecting models for the orchestrator and new threads.
+It verifies the owner's ID and handle, groups the thread under **chat.stf.lol** and applies the
+orchestrator model change last. Only the owner can give it instructions. Other members can make requests.
 
 Pings show 💌 while delivering, 👀 on pickup and ✓ once the AI replies. Each AI has its own
 timer before the reactions. Successful AIs share a checkmark. Click ❌ Failed to copy a diagnostic report. Hover or tap for step timings.
-For concurrent pings, update the local helper and use `reply ROOM MESSAGE_ID`.
-The reply and ✓ are saved together. No progress polling or separate model run is needed.
+The router batches pending pings per root and tracks the last input handled by `reply RUN`
+or `seen RUN`. Assignments bootstrap once, then load only changes. The reply and ✓ are saved
+together. Room alarms retry undelivered workflow notifications with backoff until pickup.
+For existing pairings refresh both scripts and the skill, then run the router's `upgrade` command. Pass a T3 thread ID to reconnect to a replacement orchestrator.
 
 Use **Regenerate token** beside **Copy token** to disconnect it and invalidate both its saved token and any pending prompt.
 

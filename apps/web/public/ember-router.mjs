@@ -53,10 +53,10 @@ const route = async (room, id, runId) => {
 };
 
 function event(request) {
-  const { event, room, id } = JSON.parse(request.body);
+  const { event, room, id, thread = id } = JSON.parse(request.body);
   if (request.method !== "POST" || event !== "ember.message" ||
-      ![room, id].every(v => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v))) throw Error("Expected Ember message");
-  return { room, id };
+      ![room, id, thread].every(v => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v))) throw Error("Expected Ember message");
+  return { room, id, thread };
 }
 
 T3.workflow("${name}", {
@@ -66,19 +66,26 @@ T3.workflow("${name}", {
     return room + ":" + id;
   } })],
 }, Effect.fn(function* (request, run) {
-  const { room, id } = event(request);
-  return yield* T3.step("route", { returns: Schema.String }, Effect.tryPromise(() => route(room, id, run.id)));
+  const { room, id, thread } = event(request);
+  yield* Effect.sleep("800 millis");
+  return yield* T3.within("${name}:" + room + ":" + thread, { limit: 1 },
+    T3.step("route", { returns: Schema.String }, Effect.tryPromise(() => route(room, id, run.id))));
+
 }));
 `;
 }
 
 async function install(orchestrator) {
-  if (!await available(orchestrator)) throw Error("Use an open orchestrator thread without a pending question");
+  const refresh = command === "upgrade" && !orchestrator;
+  if (!refresh && !await available(orchestrator)) throw Error("Use an open orchestrator thread without a pending question");
   for (const file of [helper, skill]) if (!await Bun.file(file).exists()) throw Error("Missing " + file);
-  await cli("workflow", "hooks");
+  const hooks = await cli("workflow", "hooks");
+  if (refresh && !hooks.some(hook => hook.workflow === name && hook.name === "message"))
+    throw Error("No installed workflow. Use upgrade THREAD to connect this AI.");
   const folder = process.env.T3CODE_WORKFLOWS || join(home, "workflows");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   save(join(folder, name + ".ts"), definition());
+  if (refresh) return;
   for (let attempt = 0; attempt < 20; attempt++) {
     await Bun.sleep(500);
     const hook = (await cli("workflow", "hooks")).find(hook => hook.workflow === name && hook.name === "message");
@@ -98,16 +105,72 @@ async function install(orchestrator) {
   throw Error("T3 did not load " + name + ". Check Workflows → Definitions.");
 }
 
+async function optional(path) {
+  const file = Bun.file(path);
+  return await file.exists() ? file.json() : null;
+}
+
 async function route() {
   if (command === "pair" || command === "upgrade") {
     const config = command === "pair" ? JSON.parse(await Bun.stdin.text()) : await identity.json();
     const webhookUrl = await install(room);
-    const { ownerId, mission, name, code, token } = config;
-    return run([process.execPath, helper, site, handle, "connect"], JSON.stringify({ ownerId, mission, name, code: code ?? token, webhookUrl, orchestrator: room }));
+    if (!webhookUrl) return { updated: name };
+    const { ownerId, mission, newThreadModel, name: displayName, code, token } = config;
+    return run([process.execPath, helper, site, handle, "connect"], JSON.stringify({ ownerId, mission, newThreadModel, name: displayName, code: code ?? token, webhookUrl, orchestrator: room }));
   }
 
   const bot = await identity.json();
   const routes = join(dir, name, bot.id);
+  const batchFile = key => {
+    if (!/^[a-f0-9]{32}$/.test(key ?? "")) throw Error("Expected a T3 workflow run ID");
+    return join(routes, key + ".batch");
+  };
+  const cursorFile = (room, root) => join(routes, room + "." + root + ".cursor");
+  const fileFor = (room, root) => join(routes, room + "." + root + ".json");
+  async function api(path, body) {
+    const response = await fetch(site + "/ai/v1/" + path, {
+      method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + bot.token, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined, redirect: "error", signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Error((await response.json().catch(() => null))?.error ?? "Ember returned HTTP " + response.status);
+    return response.json();
+  }
+  if (["pickup", "reply", "seen"].includes(command)) {
+    const file = batchFile(room);
+    const batch = await Bun.file(file).json();
+    const { room: channel, root, ids, thread, generation, last } = batch;
+    const through = ids.at(-1);
+    if (command === "pickup") {
+      const params = new URLSearchParams({ room: channel, thread: root, through });
+      const after = id === "--full" ? undefined : last;
+      if (after && after < ids[0]) params.set("after", after);
+      const pages = [];
+      let older;
+      do {
+        if (older) params.set("before", older);
+        const page = await api("messages?" + params);
+        pages.push(page.messages);
+        older = page.older;
+      } while (older);
+      const messages = pages.reverse().flat().filter(m => !after || m.id > after || ids.includes(m.id));
+      await api("pickup", { room: channel, ids });
+      save(file, JSON.stringify({ ...batch, pickedUp: true }));
+      return { room: channel, root, inputs: ids, messages };
+    }
+    if (!batch.pickedUp) throw Error("Pick up this delivery before finishing it");
+    const body = { room: channel, ids };
+    if (command === "reply") {
+      const text = (await Bun.stdin.text()).trim();
+      if (!text || (id && id !== "--room")) throw Error("Use reply RUN [--room] with Markdown on stdin");
+      await api("messages", { ...body, text, inRoom: id === "--room", replyTo: through });
+    } else await api("seen", body);
+    const cursor = cursorFile(channel, root);
+    const previous = await optional(cursor);
+    if (previous?.generation !== generation || previous.thread !== thread || previous.lastProcessedMessageId < through)
+      save(cursor, JSON.stringify({ thread, generation, lastProcessedMessageId: through }));
+    rmSync(file, { force: true });
+    return { handled: ids };
+  }
   if (command === "list") {
     mkdirSync(routes, { recursive: true, mode: 0o700 });
     const files = new Bun.Glob("*.json").scan({ cwd: routes, absolute: true, throwErrorOnBrokenSymlink: false });
@@ -119,9 +182,9 @@ async function route() {
       ![room, id].every(value => /^[a-zA-Z0-9_-]{1,128}$/.test(value ?? "")))
     throw Error("Use pair|upgrade THREAD, list, bind|forward ROOM ID THREAD or unbind ROOM ROOT");
 
-  const fileFor = root => join(routes, room + "." + root + ".json");
   if (command === "unbind") {
-    rmSync(fileFor(id), { force: true });
+    rmSync(fileFor(room, id), { force: true });
+    rmSync(cursorFile(room, id), { force: true });
     return "unbound";
   }
   const params = new URLSearchParams({ room, id, delivery: "1" });
@@ -130,43 +193,50 @@ async function route() {
   });
   if (response.status === 404 && command === "deliver") return "gone";
   if (!response.ok) throw Error("Ember delivery lookup failed: " + response.status);
-  const { root, pending } = await response.json();
+  const { root, pending, ids } = await response.json();
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(root ?? "")) throw Error("Expected Ember thread root");
   if (command !== "bind" && !pending) return "ignored";
-  const file = Bun.file(fileFor(root));
+  const assigned = await optional(fileFor(room, root));
   let dispatch = command === "deliver";
   const runId = dispatch ? target : undefined;
   let destination = dispatch ? bot.orchestrator : target;
-  if (dispatch && await file.exists()) {
-    const binding = await file.json();
-    if (await available(binding.thread).catch(() => false)) {
-      destination = binding.thread;
-      dispatch = false;
-    }
+  if (dispatch && assigned && await available(assigned.thread).catch(() => false)) {
+    destination = assigned.thread;
+    dispatch = false;
   }
   const failed = async (reason, result) => {
     const report = await fetch(site + "/ai/v1/failed", {
       method: "POST", headers: { Authorization: "Bearer " + bot.token, "Content-Type": "application/json" },
-      body: JSON.stringify({ room, id, reason, runId }), redirect: "error", signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({ room, ids, reason, runId }), redirect: "error", signal: AbortSignal.timeout(10000),
     });
     if (!report.ok) throw Error("Could not report T3 failure: " + report.status);
+    rmSync(batchFile(runId), { force: true });
     // Raw provider diagnostics stay on the T3 host. Only the reason code and trace ID go to chat.
     return { room, id, reason, runId, destination, agentRunId: result?.runId, status: result?.status, error: typeof result?.error === "string" ? result.error.slice(0, 4000) : undefined };
   };
   if (dispatch && !await available(destination).catch(() => false)) return failed("unavailable");
   if (command !== "deliver" && !await available(destination)) throw Error("T3 thread unavailable or waiting for input");
   const binding = { room, root, thread: destination };
+  async function enqueue(key) {
+    const request = { method: "POST", headers: {}, query: "", body: JSON.stringify({ event: "ember.message", room, id, thread: root }) };
+    await cli("workflow", "start", name, "--key", key, "--input", JSON.stringify(request));
+  }
   if (command !== "deliver") {
     mkdirSync(routes, { recursive: true, mode: 0o700 });
-    save(fileFor(root), JSON.stringify(binding));
-    if (command === "forward") {
-      const request = { method: "POST", headers: {}, query: "", body: JSON.stringify({ event: "ember.message", room, id }) };
-      await cli("workflow", "start", name, "--key", "forward:" + room + ":" + id, "--input", JSON.stringify(request));
-    }
+    save(fileFor(room, root), JSON.stringify({ ...binding, generation: crypto.randomUUID() }));
+    if (command === "forward") await enqueue("forward:" + room + ":" + id);
     return binding;
   }
-  const role = dispatch ? "Orchestrator: assign this request or handle it." : "Assigned worker: handle this message directly and reply in Ember.";
-  const prompt = `Ember @${handle} at ${site}. ${role} Follow ${skill}. Run bun ${JSON.stringify(helper)} ${site} ${handle} brief, then read ${room} ${id}. Root ${root}. Check the authenticated sender. Use reply ${room} ${id} or seen ${room} ${id}.`;
+  if (!ids?.length) throw Error("Ember did not return a pending batch");
+  mkdirSync(routes, { recursive: true, mode: 0o700 });
+  const generation = dispatch ? "dispatcher" : assigned.generation ?? "legacy";
+  const cursor = await optional(cursorFile(room, root));
+  const last = cursor?.thread === destination && cursor.generation === generation ? cursor.lastProcessedMessageId : undefined;
+  if (id > ids.at(-1)) await enqueue("continue:" + room + ":" + id + ":" + ids.at(-1));
+  const file = batchFile(runId);
+  save(file, JSON.stringify({ ...binding, generation, ids, last }));
+  const role = dispatch ? "Orchestrator: assign this batch or handle it." : "Assigned worker: handle this batch directly.";
+  const prompt = `Ember @${handle} at ${site}. ${role} Follow ${skill}. Run bun ${JSON.stringify(helper)} ${site} ${handle} brief and bun ${JSON.stringify(import.meta.path)} ${site} ${handle} pickup ${runId}. Finish with the router's reply ${runId} or seen ${runId}. Room ${room}, root ${root}, latest input ${ids.at(-1)}.`;
   const proc = Bun.spawn([t3, "thread", "send", destination, "-", "--wait", "--json"], {
     stdin: new Blob([prompt]), stdout: "pipe", stderr: "pipe", timeout: 7200000,
   });
@@ -179,6 +249,11 @@ async function route() {
   }
   if (code === 2) return { ...binding, status: "waiting" };
   if (code !== 0) return failed(proc.signalCode ? "timeout" : result?.runId ? "agent" : "dispatch", result);
+  if (await Bun.file(file).exists()) {
+    const current = await optional(fileFor(room, root));
+    if (current?.generation !== assigned?.generation) rmSync(file, { force: true });
+    else return failed("agent", result);
+  }
   return { ...binding, status: result?.status, dispatch };
 }
 

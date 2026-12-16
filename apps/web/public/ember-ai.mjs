@@ -27,7 +27,7 @@ async function call(path, data) {
 }
 
 if (action === "connect") {
-  const { ownerId, name, mission, webhookUrl, orchestrator } = pairing;
+  const { ownerId, name, mission, newThreadModel, webhookUrl, orchestrator } = pairing;
   const guided = ownerId !== undefined || mission !== undefined || name !== undefined;
   if (guided && (!ownerId || typeof mission !== "string" || !mission.trim() || mission.length > 4000))
     throw Error("Provide ownerId and a mission of up to 4,000 characters");
@@ -36,12 +36,12 @@ if (action === "connect") {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const tmp = file + "." + crypto.randomUUID();
-  writeFileSync(tmp, JSON.stringify({ ...identity, mission: mission?.trim(), orchestrator, token }), { mode: 0o600, flag: "wx" });
+  writeFileSync(tmp, JSON.stringify({ ...identity, mission: mission?.trim(), newThreadModel, orchestrator, token }), { mode: 0o600, flag: "wx" });
   renameSync(tmp, file);
   console.log(JSON.stringify(identity));
 } else if (action === "brief") {
-  const { id, ownerId, handle, name, mission } = saved;
-  console.log(JSON.stringify({ id, ownerId, handle, name, mission }));
+  const { id, ownerId, ownerHandle, handle, name, mission, newThreadModel } = saved;
+  console.log(JSON.stringify({ id, ownerId, ownerHandle, handle, name, mission, newThreadModel }));
 } else if (action === "rooms") {
   console.log(JSON.stringify(await call("rooms")));
 } else if (action === "file" && room && id) {
@@ -54,7 +54,20 @@ if (action === "connect") {
   const params = new URLSearchParams({ room });
   if (action === "thread" && !id) throw Error("Expected a thread root");
   if (id) params.set(action === "read" ? "id" : "thread", id);
-  console.log(JSON.stringify(await call("messages?" + params)));
+  if (action === "thread" && placement && placement !== "--all") params.set("before", placement);
+  const page = await call("messages?" + params);
+  if (action === "thread" && placement === "--all") {
+    const [root, ...latest] = page.messages;
+    const pages = [latest];
+    while (page.older) {
+      params.set("before", page.older);
+      const older = await call("messages?" + params);
+      pages.push(older.messages);
+      page.older = older.older;
+    }
+    page.messages = [root, ...pages.reverse().flat()];
+  }
+  console.log(JSON.stringify(page));
 } else if (action === "seen" && room && id) {
   console.log(JSON.stringify(await call("seen", { room, id })));
 } else if (action === "reply" && room && id) {

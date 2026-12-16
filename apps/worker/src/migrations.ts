@@ -97,6 +97,7 @@ import userWebsites from "../migrations/0096_user_websites.sql";
 import threadFollows from "../migrations/0097_thread_follows.sql";
 import roomEventThreads from "../migrations/0098_room_event_threads.sql";
 import replyTimes from "../migrations/0099_reply_times.sql";
+import aiDelivery from "../migrations/0103_ai_delivery.sql";
 import aiActivity from "../migrations/0102_ai_activity.sql";
 import personalAi from "../migrations/0101_personal_ai.sql";
 import avatarInvertDark from "../migrations/0100_avatar_invert_dark.sql";
@@ -230,6 +231,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0100_avatar_invert_dark.sql", scope: "workspace", sql: avatarInvertDark },
   { name: "0101_personal_ai.sql", scope: "workspace", sql: personalAi },
   { name: "0102_ai_activity.sql", scope: "room", sql: aiActivity },
+  { name: "0103_ai_delivery.sql", scope: "room", sql: aiDelivery },
 ];
 
 /**
