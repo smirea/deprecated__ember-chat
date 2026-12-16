@@ -1,0 +1,22 @@
+name: Database query plans
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+      - run: pnpm --filter @ember/worker... install --frozen-lockfile --ignore-scripts
+      - run: bun run db:check

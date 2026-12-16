@@ -15,6 +15,7 @@ import {
   type NewWorkspace,
 } from "@ember/protocol";
 import { OUTSIDE_AUTHORIZE_PATH } from "@ember/protocol/outside";
+import { AiWelcome, PersonalAiEnabled } from "@/components/workspace/personal-ai";
 import { FlashProvider } from "@/components/flash";
 import { EmailSignUpPage } from "@/components/email-sign-up-page";
 import { InvitationPage } from "@/components/invitation-page";
@@ -81,6 +82,7 @@ const isSameAccount = (a: Account, b: Account) =>
 export function App() {
   // Undefined until the server says whether Ember is set up.
   const [workspace, setWorkspace] = useState<Omit<Bootstrap, "user">>();
+  const [welcomeAi, setWelcomeAi] = useState<string | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   // The sign-in page opens even for someone who's signed in, and so does resetting a password.
   const atSignIn = useIsAt(SIGN_IN_PATH);
@@ -207,14 +209,17 @@ export function App() {
   // Someone who joins goes home, signed in.
   const joined = useCallback((user: Me) => {
     navigate("/", { replace: true });
+    setWelcomeAi(user.id);
     setMe(user);
   }, []);
   // Someone welcomed goes on to the page they signed in from, as its address says.
   const welcomed = useCallback((user: Me) => {
     navigate(pageAfterWelcome(location.search, location.origin), { replace: true });
+    setWelcomeAi(user.id);
     setMe(user);
   }, []);
   const setUp = useCallback(({ user }: NewWorkspace) => {
+    setWelcomeAi(user.id);
     setMe(user);
     setWorkspace((workspace) => workspace && { ...workspace, setup: "complete" });
   }, []);
@@ -278,7 +283,8 @@ export function App() {
     <HostContext value={workspace.host}>
       <AccountContext value={workspace.account}>
         <FlashProvider key={showsWorkspace ? me.id : "signed out"} workspace={showsWorkspace}>
-          {page()}
+          <PersonalAiEnabled value={!!workspace.personalAi}>{page()}</PersonalAiEnabled>
+          {workspace.personalAi && showsWorkspace && welcomeAi === me.id && <AiWelcome close={() => setWelcomeAi(null)} />}
         </FlashProvider>
       </AccountContext>
     </HostContext>

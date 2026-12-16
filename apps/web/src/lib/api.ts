@@ -1381,3 +1381,20 @@ export function forgetStoredSession(): void {
     // Private windows can refuse storage, and then there's nothing to forget.
   }
 }
+
+export interface PersonalAi {
+  id: string;
+  name: string;
+  handle: string;
+  active: boolean;
+  customAvatar: boolean;
+  avatarUrl: string;
+  token?: string;
+  claim?: string;
+}
+
+export const myAi = (action: "" | "pair" | "token" | "rotate" = "") =>
+  request<PersonalAi>("/api/users/me/ai" + (action ? "/" + action : ""), { method: action ? "POST" : "GET", cache: "no-store" });
+export const renameAi = (name: string) => request<PersonalAi>("/api/users/me/ai", { method: "PATCH", body: JSON.stringify({ name }) });
+export const changeAiAvatar = (photo: ChosenPhoto | null) =>
+  request<PersonalAi>("/api/users/me/ai/avatar", photo ? { method: "PUT", body: photoForm(photo) } : { method: "DELETE" });

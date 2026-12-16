@@ -306,7 +306,7 @@ function PersonCard({ user, me, rooms, onMessage, onHang, onLeaveHang }: CardPro
               {person.name}
             </PageLink>
             {mine && <span className="font-normal"> (you)</span>}
-            {isAgent(person) && <AgentBadge className="ms-1 align-[1px]" />}
+            {"aiOwner" in person && person.aiOwner ? <AgentBadge personal /> : isAgent(person) && <AgentBadge className="ms-1 align-[1px]" />}
             <PresenceMark user={person} />
           </div>
           {listed?.role === "administrator" && <div className={NOTE}>Administrator</div>}

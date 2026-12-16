@@ -50,6 +50,7 @@ import { PauseNotifications } from "./pause-notifications";
 import { MemberfulConnection } from "./memberful-connection";
 import { InstallInstructions } from "./notification-help";
 import { HEADER_TEXT_BUTTON } from "./page-header";
+import { PersonalAiEnabled, PersonalAiSettings } from "./personal-ai";
 import { PicturePicker } from "./picture-picker";
 import { PageHeading, Panel, SettingsPage } from "./settings-page";
 import { SignInLink } from "./sign-in-link";
@@ -212,6 +213,7 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
   /** Likewise for your account at the single sign-on provider. */
   const disconnectedSso = useRef(false);
   const account = useAccount();
+  const supportsAi = useContext(PersonalAiEnabled);
   const people = useContext(PeopleContext);
   const back = useBackPath();
   const flash = useFlash();
@@ -502,6 +504,10 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
           </Field>
           <SubmitButton disabled={!fields || saving}>Save changes</SubmitButton>
         </form>
+        {supportsAi && <section className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4">
+          <h2 className="text-lg font-semibold">My AI</h2>
+          <PersonalAiSettings key={me.id} ownerAvatar={avatarUrl} />
+        </section>}
         {memberful && (
           <MemberfulConnection
             connected={memberful.connected}

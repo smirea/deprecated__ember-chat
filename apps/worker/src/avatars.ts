@@ -55,7 +55,7 @@ export async function showAvatar(request: Request, env: Env, token: string): Pro
   const uploaded = owner.avatar?.variant ? await variant(request, env, owner.avatar) : null;
   if (uploaded) return uploaded;
   if (userId === ASSISTANT_ID) return flame(request, env);
-  return owner.bot ? image(request, DEFAULT_BOT_AVATAR, true) : image(request, avatarSvg(userId, owner.name), false);
+  return owner.bot ? image(request, DEFAULT_BOT_AVATAR, true) : image(request, avatarSvg(owner.pictureId ?? userId, owner.name), false);
 }
 
 /** @ember's picture: Ember's flame, from the built app's files. */

@@ -82,6 +82,7 @@ import type { AppId } from "@ember/protocol/apps";
 import { ALL_HANG_SOUNDS, DEFAULT_HANG_VIDEO, isHangVideoQuality, PAST_HANGS_LISTED, type HangSoundChanges, type HangSounds, type HangVideoQuality, type LiveHang, type PastHang } from "@ember/protocol/hangs";
 import { DEFAULT_GROUPS_CLAIM, DEFAULT_SSO_NAME } from "@ember/protocol/sso";
 import { SPECIAL_MENTIONS, type SpecialMention } from "@ember/richtext";
+import { provisionAi } from "./personal-ai-store";
 import { statement, type Db, type Statement } from "./db";
 import type { StoredPicture } from "./files/pictures";
 import { INVITATION_TTL_SECONDS, invitationPayload, messagePayload, type PushPayload } from "./push/payload";
@@ -359,6 +360,8 @@ export interface StoredSession {
 
 /** Someone as the people directory lists them, with when they last changed, which their avatar's address follows. */
 export interface DirectoryEntry extends User {
+  aiOwner?: UserId;
+  inheritsAvatar?: true;
   /** The username they picked, or null while they have none. */
   username: string | null;
   bio: string | null;
@@ -713,7 +716,11 @@ export interface ProfileChange extends Pick<Profile, "name" | "username" | "emai
 }
 
 /** What someone's avatar is drawn from: the picture they uploaded, if any, else their name, or the bot picture for a bot. */
+export const AVATAR_OWNER = `SELECT picture.id, picture.name, picture.role, picture.avatar_key, picture.avatar_variant, picture.agent_access
+  FROM users u JOIN users picture ON picture.id = CASE WHEN u.avatar_key IS NULL THEN coalesce(u.ai_owner, u.id) ELSE u.id END WHERE u.id = ?`;
+
 export interface AvatarOwner {
+  pictureId?: UserId;
   name: string;
   bot: boolean;
   avatar: StoredPicture | null;
@@ -958,6 +965,7 @@ export interface AssistantAsk extends MessageWebhook {
  * delivers to, saved when, which the key in the address it can answer at is made from (`webhookTokenOf`).
  */
 export interface BotWebhook {
+  personal?: true;
   bot: User;
   /** Null for a bot from before bots had tokens, which no key works for. */
   token: string | null;
@@ -1470,6 +1478,8 @@ const SESSION = `SELECT sessions.id AS session_id, sessions.last_active_at, user
 
 /** Someone as `DIRECTORY_COLUMNS` reads them. */
 interface DirectoryRow {
+  ai_owner?: string | null;
+  inherits_avatar?: number;
   id: UserId;
   name: string;
   username: string | null;
@@ -1500,7 +1510,7 @@ const keeping = (picture: StoredPicture | null): Statement[] => (picture ? [stat
  * `previous`, at `dueAt`. Removing an avatar always clears dark-mode inversion; replacing one sets it
  * when `invertDark` is given.
  */
-const avatarChange = (userId: UserId, avatar: StoredPicture | null, previous: string | null, now: string, dueAt: number, invertDark?: boolean): Statement[] => [
+export const avatarChange = (userId: UserId, avatar: StoredPicture | null, previous: string | null, now: string, dueAt: number, invertDark?: boolean): Statement[] => [
   avatar === null
     ? statement(REMOVE_AVATAR, now, userId)
     : invertDark !== undefined
@@ -1552,6 +1562,7 @@ const keptForIn = (kept: string | null): KeptFor | null => (kept === "admins" ||
 const keptForOf = (access: AgentAccess): KeptFor | null => (access === "everyone" ? null : access);
 
 const directoryEntry = (row: DirectoryRow): DirectoryEntry => ({
+  ...(row.ai_owner && { aiOwner: row.ai_owner, ...(row.inherits_avatar && { inheritsAvatar: true as const }) }),
   id: row.id,
   name: row.name,
   username: row.username,
@@ -3351,19 +3362,28 @@ const answersTo = (asker: string, room: string) => `(users.agent_access IS NULL 
  * bot wrote it, @ember or an agent among them, so that bots can't keep each other talking, or it's from
  * someone an agent kept for administrators doesn't answer (`answersTo`). Each comes with the room's name,
  * but a DM's, and the author's, and its id: a bot's webhook `BOT_WEBHOOK` reads once the delivery's turn
- * comes. Nothing once the Workspace has applied the message's event. Webhooks and agents are few, so
- * they're read first, with @ember, and each one's bot and membership found by their keys.
+ * comes. Nothing once the Workspace has applied the message's event.
+ * Personal AIs can be as numerous as members. Start from recipients so unrelated webhooks cost no reads.
  */
-export const MESSAGE_BOTS = `SELECT users.id, bots.answers,
-    users.id NOT IN (SELECT value FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind = 'direct') AS listening,
+const aiAllowed = `(users.ai_owner IS NULL OR EXISTS (SELECT 1 FROM users owner WHERE owner.id = users.ai_owner AND owner.status = 0))`;
+const botMembership = `(${aiAllowed} AND (
+    EXISTS (SELECT 1 FROM memberships WHERE room_id = ?1 AND user_id = coalesce(users.ai_owner, users.id))
+    OR (users.ai_owner IS NOT NULL AND EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind = 'direct')
+      AND EXISTS (SELECT 1 FROM memberships WHERE room_id = ?1 AND user_id = users.id))))`;
+
+export const MESSAGE_BOTS = `WITH recipients AS (
+    SELECT value AS id, 0 AS listening FROM json_each(?3)
+    UNION SELECT user_id, 0 FROM memberships WHERE room_id = ?1 AND EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind = 'direct')
+    UNION SELECT listener_id, 1 FROM rooms WHERE id = ?1 AND kind <> 'direct' AND listener_id IS NOT NULL
+  ), bots AS (SELECT id, min(listening) AS listening FROM recipients GROUP BY id)
+  SELECT users.id, webhooks.user_id IS NULL AS answers, bots.listening,
     (SELECT name FROM rooms WHERE id = ?1 AND kind <> 'direct') AS room_name, (SELECT name FROM users AS authors WHERE authors.id = ?2) AS author_name
-  FROM (SELECT user_id, 0 AS answers FROM webhooks UNION ALL SELECT '${ASSISTANT_ID}', 1 UNION ALL SELECT user_id, 1 FROM agents) AS bots
-    CROSS JOIN users ON users.id = bots.user_id
+  FROM bots CROSS JOIN users ON users.id = bots.id LEFT JOIN webhooks ON webhooks.user_id = users.id
   WHERE users.role = ${BOT} AND users.status = ${ACTIVE} AND users.id <> ?2
-    AND (bots.answers = 0 OR NOT EXISTS (SELECT 1 FROM users AS authors WHERE authors.id = ?2 AND authors.role = ${BOT}))
-    AND EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = users.id)
-    AND (users.id IN (SELECT value FROM json_each(?3)) OR EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind = 'direct')
-      OR (bots.answers = 1 AND users.agent_access IS NULL AND EXISTS (SELECT 1 FROM rooms WHERE id = ?1 AND kind <> 'direct' AND listener_id = users.id)))
+    AND (webhooks.user_id IS NOT NULL OR ((users.id = '${ASSISTANT_ID}' OR EXISTS (SELECT 1 FROM agents WHERE user_id = users.id))
+      AND NOT EXISTS (SELECT 1 FROM users AS authors WHERE authors.id = ?2 AND authors.role = ${BOT})))
+    AND ${botMembership}
+    AND (bots.listening = 0 OR (webhooks.user_id IS NULL AND users.agent_access IS NULL))
     AND ${answersTo("?2", "?1")}
     AND ?4 > (SELECT applied_seq FROM rooms WHERE id = ?1)
   ORDER BY lower(users.name), users.id`;
@@ -3404,9 +3424,9 @@ function messageDeliveries({ userId, message }: RoomEvent, rows: MessageBotRow[]
  * ?1 finds it when its turn comes and again before what the bot says back is posted: nothing once the
  * bot isn't an active one in the room with a webhook, as `MESSAGE_BOTS` would find none for it then.
  */
-export const BOT_WEBHOOK = `SELECT users.name, users.bot_token, webhooks.url, webhooks.updated_at FROM users JOIN webhooks ON webhooks.user_id = users.id
+export const BOT_WEBHOOK = `SELECT users.ai_owner, users.name, users.bot_token, webhooks.url, webhooks.updated_at FROM users JOIN webhooks ON webhooks.user_id = users.id
   WHERE users.id = ?2 AND users.role = ${BOT} AND users.status = ${ACTIVE}
-    AND EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = users.id)`;
+    AND ${botMembership}`;
 
 /**
  * Who clicked a button in room ?1, ?2, by their name now, with the room's name, but a DM's, as a click's
@@ -3873,7 +3893,7 @@ export const ACTIVE_PEOPLE = `SELECT id, name FROM users WHERE status = ${ACTIVE
  * are, deleted agents too, whose answers stay, and whom an agent not everyone can ask is kept for
  * (migrations/0063_agent_access.sql).
  */
-const DIRECTORY_COLUMNS = `users.id, users.name, users.username, users.bio, users.website, users.role, users.status, users.updated_at,
+const DIRECTORY_COLUMNS = `users.ai_owner, users.avatar_key IS NULL AS inherits_avatar, users.id, users.name, users.username, users.bio, users.website, users.role, users.status, users.updated_at,
   (users.avatar_variant IS NOT NULL AND users.avatar_invert_dark = 1) AS avatar_invert_dark,
   (users.role = ${BOT} AND users.bot_token IS NULL) AS agent, users.agent_access, users.notifications_paused_until`;
 
@@ -3887,7 +3907,7 @@ const ACTIVE_PERSON = `SELECT ${DIRECTORY_COLUMNS} FROM users WHERE id = ? AND s
 const REMOVABLE_PERSON = `SELECT ${DIRECTORY_COLUMNS} FROM users WHERE id = ? AND status IN (${ACTIVE}, ${SUSPENDED})`;
 
 /** Whether the user `users` reads is no agent's: the AI assistant tab looks after agents, as it does @ember, not Chat bots. */
-const NOT_AN_AGENT = `NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id = users.id)`;
+const NOT_AN_AGENT = `users.ai_owner IS NULL AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.user_id = users.id)`;
 
 /**
  * The active bots, by name, with their tokens. @ember and the agents aren't among them: the AI assistant
@@ -3919,7 +3939,7 @@ const ACTIVE_BOT = `SELECT ${DIRECTORY_COLUMNS}, users.bot_token, users.avatar_k
 const ACTIVE_BOT_KEY = `SELECT users.id, users.name, users.bot_token, webhooks.url AS webhook_url, webhooks.updated_at AS webhook_saved_at,
     EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = users.id) AS member
   FROM users LEFT JOIN webhooks ON webhooks.user_id = users.id
-  WHERE users.id = ?2 AND users.status = ${ACTIVE} AND users.role = ${BOT}`;
+  WHERE users.id = ?2 AND users.status = ${ACTIVE} AND users.role = ${BOT} AND users.ai_owner IS NULL`;
 
 /** The rooms a bot is in but its DMs, by name, with whether each is open. */
 const BOT_ROOMS = `SELECT rooms.id, rooms.name, rooms.kind FROM memberships JOIN rooms ON rooms.id = memberships.room_id
@@ -4055,7 +4075,7 @@ const INSERT_BOT = `INSERT INTO users (id, name, role, bot_token, avatar_key, av
  * Has a bot's webhook deliver to ?2, adding one if it has none, and records when, unless it delivers
  * there already.
  */
-const SAVE_WEBHOOK = `INSERT INTO webhooks (user_id, url, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)
+export const SAVE_WEBHOOK = `INSERT INTO webhooks (user_id, url, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)
   ON CONFLICT (user_id) DO UPDATE SET url = excluded.url, updated_at = excluded.updated_at WHERE url <> excluded.url`;
 
 /** Renames a bot and records when, unless that's its name already. */
@@ -4294,9 +4314,9 @@ const MENTIONABLE_PEOPLE = `SELECT ${DIRECTORY_COLUMNS} FROM users
   ORDER BY lower(name), id LIMIT ${MENTIONABLE_PAGE}`;
 
 /** The same of room ?2's members (`Current.user.rooms.find(room_id).users`), for ?3. */
-const MENTIONABLE_MEMBERS = `SELECT ${DIRECTORY_COLUMNS}
-  FROM memberships JOIN users ON users.id = memberships.user_id
-  WHERE memberships.room_id = ?2 AND users.status = ${ACTIVE} AND (users.name LIKE '%' || ?1 || '%' OR users.username LIKE ?1 || '%')
+export const MENTIONABLE_MEMBERS = `SELECT ${DIRECTORY_COLUMNS}
+  FROM memberships JOIN users ON (users.id = memberships.user_id OR users.ai_owner = memberships.user_id)
+  WHERE memberships.room_id = ?2 AND ${aiAllowed} AND users.status = ${ACTIVE} AND (users.name LIKE '%' || ?1 || '%' OR users.username LIKE ?1 || '%')
     AND ${askedBy("?3")}
   ORDER BY lower(users.name), users.id LIMIT ${MENTIONABLE_PAGE}`;
 
@@ -4841,6 +4861,7 @@ export class WorkspaceStore {
         now,
         now,
       ),
+      provisionAi(administrator),
       ...keeping(administrator.avatar),
       ...rooms.flatMap((room) => [statement(INSERT_FIRST_ROOM, room.id, room.name, administrator.id, now), statement(GRANT_FIRST_ROOM, now, now, room.id)]),
       statement(GRANT_OPEN_ROOMS_TO_USER, administrator.id, now, now),
@@ -4882,6 +4903,7 @@ export class WorkspaceStore {
         now,
         now,
       ),
+      provisionAi(person),
       ...keeping(person.avatar),
       statement(INSERT_SESSION, sessionId, person.id, tokenDigest, client.ip, client.userAgent, now, now, now),
       statement(GRANT_OPEN_ROOMS_TO_USER, person.id, now, now),
@@ -4923,6 +4945,7 @@ export class WorkspaceStore {
         now,
         now,
       ),
+      provisionAi(person),
       statement(
         `INSERT INTO identities (issuer, subject, user_id, checked_at, created_at, updated_at, name, email_address, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         account.issuer,
@@ -6764,8 +6787,8 @@ export class WorkspaceStore {
 
   /** Bot `botId`'s webhook as a delivery to it in room `roomId` finds it now, or null unless it's an active bot in the room with one. */
   async botWebhook(roomId: RoomId, botId: UserId): Promise<BotWebhook | null> {
-    const [row] = await this.db.all<{ name: string; bot_token: string | null; url: string; updated_at: string }>(BOT_WEBHOOK, roomId, botId);
-    return row ? { bot: { id: botId, name: row.name }, token: row.bot_token, url: row.url, savedAt: row.updated_at } : null;
+    const [row] = await this.db.all<{ ai_owner?: string; name: string; bot_token: string | null; url: string; updated_at: string }>(BOT_WEBHOOK, roomId, botId);
+    return row ? { ...(row.ai_owner && { personal: true as const }), bot: { id: botId, name: row.name }, token: row.bot_token, url: row.url, savedAt: row.updated_at } : null;
   }
 
   /**
@@ -6932,7 +6955,7 @@ export class WorkspaceStore {
 
   /** Whether anyone but `userId`, whatever their status, has `username`. */
   async hasUsername(username: string, userId: UserId): Promise<boolean> {
-    return (await this.db.all(`SELECT 1 FROM users WHERE username = ? AND id <> ?`, username, userId)).length > 0;
+    return (await this.db.all(`SELECT 1 FROM users WHERE username = ?1 AND id <> ?2 UNION ALL SELECT 1 FROM personal_ai WHERE handle = ?1`, username, userId)).length > 0;
   }
 
   /**
@@ -6940,7 +6963,7 @@ export class WorkspaceStore {
    * since `{` sorts after every character a username can have.
    */
   async usernamesStartingWith(start: string): Promise<string[]> {
-    const rows = await this.db.all<{ username: string }>(`SELECT username FROM users WHERE username >= ?1 AND username < ?1 || '{'`, start);
+    const rows = await this.db.all<{ username: string }>(`SELECT username FROM users WHERE username >= ?1 AND username < ?1 || '{' UNION ALL SELECT handle AS username FROM personal_ai WHERE handle >= ?1 AND handle < ?1 || '{'`, start);
     return rows.map((row) => row.username);
   }
 
@@ -7326,11 +7349,11 @@ export class WorkspaceStore {
 
   /** What the avatar of whoever has id `userId` is drawn from, whatever their status, or null if nobody does. */
   async avatarOwner(userId: UserId): Promise<AvatarOwner | null> {
-    const [row] = await this.db.all<{ name: string; role: number; agent_access: string | null } & AvatarColumns>(
-      `SELECT name, role, avatar_key, avatar_variant, agent_access FROM users WHERE id = ?`,
+    const [row] = await this.db.all<{ id: string; name: string; role: number; agent_access: string | null } & AvatarColumns>(
+      AVATAR_OWNER,
       userId,
     );
-    return row ? { name: row.name, bot: ROLES[row.role] === "bot", avatar: avatarOf(row), keptFor: keptForIn(row.agent_access) } : null;
+    return row ? { ...(row.id !== userId && { pictureId: row.id }), name: row.name, bot: ROLES[row.role] === "bot", avatar: avatarOf(row), keptFor: keptForIn(row.agent_access) } : null;
   }
 
   /** Someone with the avatar they've uploaded, or a bot was given, whatever their status, or null if nobody has id `userId`. */

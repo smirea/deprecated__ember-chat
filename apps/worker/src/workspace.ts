@@ -148,7 +148,10 @@ import { directoryOf, TooSoon, tooSoonAfter, versionOf } from "./avatar-tokens";
 import { banProblem, type BanProblem } from "./bans";
 import { blockedWordsVersion, type BlockedWords } from "./blocked-words";
 import { botFileTokenOf, botKeyOf, directBotToken, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
-import { openDb, type Db } from "./db";
+import { tokenDigest } from "./auth";
+import { AI_CLAIM, AI_RECORD, AI_ROOM, AI_TARGET, COMMON_ROOM, aiIdentity, aiToken, authenticateAi, reserveHandle, type AiRecord } from "./personal-ai-store";
+import { avatarChange, SAVE_WEBHOOK } from "./workspace-store";
+import { openDb, statement, type Db } from "./db";
 import {
   alreadyAMemberEmail,
   emailDomainLinkEmail,
@@ -835,6 +838,7 @@ export interface RoomAccess {
 
 /** What the Workspace says about a bot API key it found an active bot in a room for. */
 export interface BotAccess {
+  ownerId?: UserId;
   bot: User;
   /** When the Workspace checked, in milliseconds since the epoch, as a room's socket has it. */
   authorizedAt: number;
@@ -902,6 +906,7 @@ export interface BotKeyAccess extends BotAccess {
  * webhook's own, never the bot's (`webhookTokenOf`).
  */
 export interface WebhookAccess extends BotAccess {
+  personal?: true;
   url: string;
   key: string;
 }
@@ -6141,8 +6146,122 @@ export class Workspace extends DurableObject<Env> {
    * Someone as the people directory lists them, with their avatar's address, and nothing else known of
    * them, such as their email address, whatever `person` brings.
    */
-  private async directoryUser({ id, name, username, bio, website, role, status, updatedAt, avatarInvertDark, agent, keptFor, pausedUntil }: DirectoryEntry): Promise<DirectoryUser> {
-    return (await directoryOf([{ id, name, username, bio, website, role, status, updatedAt, avatarInvertDark, agent, keptFor, pausedUntil }], this.env.SESSION_SECRET))[0]!;
+  private async directoryUser({ aiOwner, inheritsAvatar, id, name, username, bio, website, role, status, updatedAt, avatarInvertDark, agent, keptFor, pausedUntil }: DirectoryEntry): Promise<DirectoryUser> {
+    return (await directoryOf([{ ...(aiOwner && { aiOwner, inheritsAvatar }), id, name, username, bio, website, role, status, updatedAt, avatarInvertDark, agent, keptFor, pausedUntil }], this.env.SESSION_SECRET))[0]!;
+  }
+
+  async personalAi(credentials: Credentials, change: "view" | "pair" | "token" | "rotate" | { name: string } | { avatar: StoredPicture | null }) {
+    const user = await this.authenticate(credentials);
+    if (!user) return null;
+    return this.inALaterSecond(() => this.oneAtATime(async () => {
+      const [ai] = await this.db.all<AiRecord>(AI_RECORD, user.id);
+      if (!ai) return null;
+      const handle = await reserveHandle(this.db, ai);
+      const now = new Date();
+      const name = typeof change === "object" && "name" in change ? change.name : ai.name ?? handle;
+      if (typeof change === "object") {
+        if (await this.hasBlockedWord(name) || await this.takesAgentsName(ai.id, name)) return "reserved" as const;
+        const existing = await this.store.personWithAvatar(ai.id);
+        if (existing && "avatar" in change) {
+          const wait = tooSoonAfter(existing.updatedAt, now.getTime());
+          if (wait) return wait;
+        }
+        await this.db.batch([
+          aiIdentity(ai, handle, name, now.toISOString(), false),
+          ...("avatar" in change ? avatarChange(ai.id, change.avatar, existing?.avatar?.key ?? null, now.toISOString(), now.getTime()) : []),
+        ]);
+        if ("avatar" in change) {
+          if (existing?.avatar) await this.wakeAt(now.getTime());
+          ai.custom_avatar = Number(!!change.avatar);
+        }
+        if (ai.connected_at) await this.publishPerson(ai.id);
+      }
+      if (change === "rotate") {
+        await this.db.batch([
+          statement("UPDATE personal_ai SET seed = hex(randomblob(32)), connected_at = NULL, claim = NULL, expires = NULL WHERE owner_id = ?", user.id),
+          statement("DELETE FROM webhooks WHERE user_id = ?", ai.id),
+          statement("UPDATE users SET status = 1 WHERE id = ? AND status = 0", ai.id),
+        ]);
+        if (ai.connected_at) await this.publishPerson(ai.id);
+        ai.connected_at = null;
+      }
+      const claim = change === "pair" ? alphanumeric(48) : null;
+      if (claim) await this.db.run("UPDATE personal_ai SET claim = ?, expires = ? WHERE owner_id = ?", await tokenDigest(claim, this.env.SESSION_SECRET), Date.now() + 900_000, user.id);
+      const picture = ai.custom_avatar ? await this.store.person(ai.id) : await this.store.person(user.id);
+      return {
+        id: ai.id, handle, name, active: !!ai.connected_at && ai.status === 0,
+        customAvatar: !!ai.custom_avatar, avatarUrl: picture ? (await this.directoryUser(picture)).avatarUrl : null,
+        ...(claim && { claim }), ...(change === "token" && { token: await aiToken(this.env.SESSION_SECRET, ai) }),
+      };
+    }));
+  }
+
+  private async pairingAccount(key: string) {
+    const secret = this.env.SESSION_SECRET;
+    if (key.startsWith("ember_")) return authenticateAi(this.db, secret, key);
+    if (!/^[a-zA-Z0-9]{48}$/.test(key)) return null;
+    const [claim] = await this.db.all<{ owner_id: string }>(AI_CLAIM, await tokenDigest(key, secret), Date.now());
+    return claim ? (await this.db.all<AiRecord>(AI_RECORD, claim.owner_id))[0] : null;
+  }
+
+  async canPairAi(key: string) {
+    return !!(await this.pairingAccount(key));
+  }
+
+  async connectAi(key: string, webhook: string) {
+    return this.oneAtATime(async () => {
+      const secret = this.env.SESSION_SECRET;
+      const ai = await this.pairingAccount(key);
+      if (!ai || (ai.status !== null && ai.status > 1)) return null;
+      const handle = await reserveHandle(this.db, ai);
+      const now = new Date().toISOString();
+      await this.db.batch([
+        aiIdentity(ai, handle, ai.name ?? handle, now, true),
+        statement(SAVE_WEBHOOK, ai.id, webhook, now),
+        statement("UPDATE personal_ai SET connected_at = ?, claim = NULL, expires = NULL WHERE owner_id = ?", now, ai.owner_id),
+      ]);
+      await this.publishPerson(ai.id);
+      return { id: ai.id, handle, ownerId: ai.owner_id, token: await aiToken(secret, ai) };
+    });
+  }
+
+  async aiAccess(token: string, roomId?: string, send = false, to?: string) {
+    return this.oneAtATime(async () => {
+      const authorizedAt = Date.now();
+      const ai = await authenticateAi(this.db, this.env.SESSION_SECRET, token);
+      if (!ai?.connected_at || ai.status !== 0 || !ai.name) return null;
+      const bot = { id: ai.id, name: ai.name, handle: ai.handle };
+      if (send && !this.outsideSends.attempt(ai.owner_id)) return "limited" as const;
+      let target: string | undefined;
+      if (to) {
+        const [recipient] = await this.db.all<{ id: string; ai_owner: string | null }>(AI_TARGET, to.startsWith("id:") ? null : to, to.startsWith("id:") ? to.slice(3) : null);
+        if (!recipient || recipient.id === ai.id) return null;
+        const now = new Date().toISOString();
+        if (recipient.ai_owner) {
+          roomId = COMMON_ROOM;
+          target = recipient.id;
+          if (!(await this.store.roomKind(COMMON_ROOM))) {
+            const room: SharedRoom = { id: COMMON_ROOM, kind: "open", name: "Bot to bot", icon: "bot" };
+            const members = await this.store.createRoom(room, ai.owner_id, null, null, now);
+            this.tell(members, { type: "room.saved", room });
+          }
+        } else {
+          const direct = await this.store.startDirect(sortableId(), ai.id, [ai.id, recipient.id], now);
+          if (!("room" in direct)) return null;
+          roomId = direct.room.id;
+          if (direct.started) this.tell([recipient.id], { type: "room.saved", room: direct.room });
+        }
+      }
+      if (!roomId) {
+        const shared = (await this.store.roomsFor(ai.owner_id)).rooms;
+        const own = (await this.store.roomsFor(ai.id)).rooms.filter((r) => r.kind === "direct");
+        return { bot, ownerId: ai.owner_id, rooms: [...shared, ...own].map(r => r.kind === "direct" ? { id: r.id, kind: r.kind, members: r.members } : { id: r.id, kind: r.kind, name: r.name }) };
+      }
+      const access = await this.db.all<{kind: string; peer: number}>(AI_ROOM, roomId, ai.owner_id, ai.id);
+      if (!access[0]) return null;
+      if (send && access[0].kind === "direct" && access[0].peer) return "public" as const;
+      return { bot, authorizedAt, roomId, target, ownerId: ai.owner_id };
+    });
   }
 
   /** The profile of the person `credentials` signs in, or null without a valid session. */
@@ -6379,6 +6498,7 @@ export class Workspace extends DurableObject<Env> {
   ): Promise<
     SharedRoom | "not found" | "forbidden" | "administrators only" | "mentions administrators only" | "listener administrators only" | "not a listener" | "blocked words" | SectionRefusal | null
   > {
+    if (roomId === COMMON_ROOM) return "forbidden";
     const user = await this.authenticate(credentials);
     if (!user) return null;
     return this.closingSockets(async () => {
@@ -6556,6 +6676,7 @@ export class Workspace extends DurableObject<Env> {
    * the people who were in it, and nobody else hears of it.
    */
   async deleteRoom(credentials: Credentials, roomId: RoomId): Promise<"deleted" | "not found" | "forbidden" | null> {
+    if (roomId === COMMON_ROOM) return "forbidden";
     const user = await this.authenticate(credentials);
     if (!user) return null;
     return this.closingSockets(async () => {
@@ -6784,6 +6905,7 @@ export class Workspace extends DurableObject<Env> {
     const webhook = await this.store.botWebhook(roomId, botId);
     if (!webhook) return null;
     const { bot, url } = webhook;
+    if (webhook.personal) return { bot, url, key: "", personal: true, authorizedAt };
     return { bot, url, key: botKeyOf(bot.id, await webhookTokenOf(this.env.SESSION_SECRET, roomId, bot.id, webhook)), authorizedAt };
   }
 

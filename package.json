@@ -7,6 +7,7 @@
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
+    "db:check": "bun scripts/db-check.ts",
     "dev": "pnpm --parallel --filter @ember/worker --filter @ember/web dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",

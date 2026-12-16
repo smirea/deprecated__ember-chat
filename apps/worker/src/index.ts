@@ -198,6 +198,7 @@ import {
 import { eachAtMost, ROOMS_AT_ONCE } from "./at-once";
 import { avatarTokenOf, showAvatar, storeAvatar } from "./avatars";
 import type { BanProblem } from "./bans";
+import { agentApi, manageAi } from "./personal-ai";
 import { BodyTooLarge, jsonBodyOf } from "./bodies";
 import { botPage, changeBot, createBot, deleteBot, listBots, resetBotKey, showBot } from "./bots/accounts";
 import { botAction, exception, isBotFilePath, isBotPath, withoutBotKeys } from "./bots/api";
@@ -366,6 +367,7 @@ async function bootstrap(request: Request, env: Env): Promise<Response> {
     webPush(env),
   ]);
   const body: Bootstrap = {
+    ...(env.QUOTA && { personalAi: true as const }),
     setup: account ? "complete" : "pending",
     setupAccess: setupAccessOf(request, env),
     setupPlaceholders: setupPlaceholdersOf(env),
@@ -1836,6 +1838,8 @@ async function connectToRoom(request: Request, env: Env, roomId: RoomId, hang = 
 /** What answers an API request, if one of the API's routes takes it. */
 function apiAction(request: Request, env: Env, pathname: string): (() => Response | Promise<Response>) | null {
   if (pathname === "/api/bootstrap" && request.method === "GET") return () => bootstrap(request, env);
+  if (pathname === "/api/users/me/ai" || pathname.startsWith("/api/users/me/ai/")) return () => manageAi(request, env, pathname);
+  if (pathname.startsWith("/ai/v1/")) return () => agentApi(request, env, pathname);
   if (pathname === "/api/first_run" && request.method === "POST") return () => firstRun(request, env);
   if (pathname === "/api/first_run/check" && request.method === "POST") return () => checkSetup(request, env);
   if (pathname === "/api/session" && request.method === "POST") return () => signIn(request, env);

@@ -4,6 +4,7 @@ import { PageLink } from "@/components/page-link";
 import { PeopleContext, type People } from "@/hooks/use-directory";
 import { usePersonCard } from "@/hooks/use-person-card";
 import { personPath } from "@/hooks/use-route";
+import { roomIconUrl } from "@/components/icons/room-icon";
 import { cn } from "@/lib/utils";
 import { isAgent } from "./agent-badge";
 
@@ -27,7 +28,11 @@ function drawn({ id, name }: User): string {
 }
 
 /** The address of someone's avatar: the image the people directory gives, or their initials until it lists them. */
-export const avatarUrlOf = (people: People, user: User) => people.get(user.id)?.avatarUrl ?? drawn(user);
+function avatarPerson(people: People, listed: DirectoryUser | undefined) {
+  return listed?.aiOwner && listed.inheritsAvatar ? people.get(listed.aiOwner) ?? listed : listed;
+}
+
+export const avatarUrlOf = (people: People, user: User) => avatarPerson(people, people.get(user.id))?.avatarUrl ?? drawn(user);
 
 /** When someone last changed, as an address of their avatar says (`?v=`), so a later address has a larger one; 0 for initials drawn in the page. */
 export const avatarVersionOf = (avatarUrl: string) => Number(new URL(avatarUrl, location.origin).searchParams.get("v"));
@@ -51,6 +56,12 @@ interface Props {
   label?: string;
 }
 
+export function BotMark({ top = false }: { top?: boolean }) {
+  return <span role="img" aria-label="AI" className={cn("pointer-events-none absolute grid min-h-3 min-w-3 place-items-center rounded-full bg-primary text-primary-foreground ring-1 ring-background", top ? "-top-0.5 -start-0.5 size-6" : "-end-[4%] -bottom-[4%] size-[50%]")}>
+    <span className="size-[80%] bg-current mask-contain mask-center mask-no-repeat" style={{ maskImage: `url(${roomIconUrl("bot")})` }} />
+  </span>;
+}
+
 /**
  * Someone's avatar, the image the people directory gives the address of, or `user` does until the
  * directory lists them, as a bot just added, hidden from screen readers unless it has a label. Until it
@@ -61,16 +72,18 @@ interface Props {
  * them, is a circle everywhere.
  */
 export function UserAvatar({ user, className, square = false, lazy = false, label }: Props) {
-  const listed = useContext(PeopleContext).get(user.id);
-  const served = listed?.avatarUrl ?? user.avatarUrl;
+  const people = useContext(PeopleContext);
+  const listed = people.get(user.id);
+  const picture = avatarPerson(people, listed);
+  const served = picture?.avatarUrl ?? user.avatarUrl;
   const [failed, setFailed] = useState<string | null>(null);
   // Whether a picture has loaded: a browser goes on showing it while the next address it's given loads.
   const [loaded, setLoaded] = useState(false);
   // The initials of the name they have now, which may be newer than the one copied into `user`.
-  const placeholder = drawn(listed ?? user);
+  const placeholder = drawn(picture ?? user);
   const showingServed = Boolean(served && served !== failed);
-  const invertDark = showingServed && (listed ? listed.avatarInvertDark : user.avatarInvertDark) === true;
-  return (
+  const invertDark = showingServed && (picture ? picture.avatarInvertDark : user.avatarInvertDark) === true;
+  const image = (
     <img
       src={showingServed ? served : placeholder}
       alt={label ?? ""}
@@ -82,13 +95,17 @@ export function UserAvatar({ user, className, square = false, lazy = false, labe
         "inline-block size-9 shrink-0 select-none bg-cover object-cover",
         square ? "rounded-[6px]" : "rounded-full",
         invertDark && "dark:invert",
-        className,
+        listed?.aiOwner ? "size-full" : className,
         // Last, so a bot's stays a circle whatever corners the place gives people's.
         isBot(user, listed) && "rounded-full",
       )}
       style={loaded ? undefined : { backgroundImage: `url("${placeholder}")` }}
     />
   );
+  if (!listed?.aiOwner) return image;
+  return <span className={cn("relative inline-block size-9 shrink-0 rounded-full ring-1 ring-primary", className)}>
+    {image}<BotMark />
+  </span>;
 }
 
 /** Someone's name, then their bio after a dash where they've written one. */

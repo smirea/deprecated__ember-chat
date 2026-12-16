@@ -1,0 +1,54 @@
+#!/usr/bin/env bun
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const [site, handle, action, room, id] = process.argv.slice(2);
+if (!site || !/^[a-z0-9][a-z0-9_.-]*-ai$/.test(handle ?? ""))
+  throw Error("Usage: ember-ai.mjs ORIGIN HANDLE connect|rooms|read|before|file|thread|send|to [ROOM_OR_HANDLE] [MESSAGE_ID]");
+const origin = new URL(site);
+if (origin.origin !== site || !(origin.protocol === "https:" || ["localhost", "127.0.0.1"].includes(origin.hostname))) throw Error("Expected an HTTPS origin");
+const dir = join(homedir(), ".config", "ember-ai", encodeURIComponent(site));
+const file = join(dir, handle + ".json");
+const stdin = async () => (await Bun.stdin.text()).trim();
+const pairing = action === "connect" ? JSON.parse(await stdin()) : null;
+const key = pairing?.code ?? JSON.parse(readFileSync(file, "utf8")).token;
+if (!key) throw Error("Missing credential");
+async function call(path, data) {
+  const response = await fetch(site + "/ai/v1/" + path, {
+    method: data ? "POST" : "GET",
+    redirect: "error",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  if (!response.ok) throw Error((await response.json().catch(() => null))?.error ?? "Ember returned HTTP " + response.status);
+  return action === "file" ? response : response.json();
+}
+
+if (action === "connect") {
+  const { token, ...identity } = await call("connect", { webhookUrl: pairing.webhookUrl });
+  if (identity.handle !== handle || !token) throw Error("Unexpected AI handle or missing token");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const tmp = file + "." + crypto.randomUUID();
+  writeFileSync(tmp, JSON.stringify({ ...identity, token }), { mode: 0o600, flag: "wx" });
+  renameSync(tmp, file);
+  console.log(JSON.stringify(identity));
+} else if (action === "rooms") {
+  console.log(JSON.stringify(await call("rooms")));
+} else if (action === "file" && room && id) {
+  if (process.stdout.isTTY) throw Error("Redirect file output to a private file");
+  const response = await call("file?" + new URLSearchParams({ room, id }));
+  await Bun.write(Bun.stdout, response);
+} else if (action === "before" && room && id) {
+  console.log(JSON.stringify(await call("messages?" + new URLSearchParams({ room, before: id }))));
+} else if (room && (action === "read" || action === "thread")) {
+  const params = new URLSearchParams({ room });
+  if (action === "thread" && !id) throw Error("Expected a thread root");
+  if (id) params.set(action === "read" ? "id" : "thread", id);
+  console.log(JSON.stringify(await call("messages?" + params)));
+} else if (room && (action === "send" || action === "to")) {
+  const text = await stdin();
+  const destination = action === "send" ? { room, thread: id } : { to: room };
+  console.log(JSON.stringify(await call("messages", { ...destination, text })));
+} else throw Error("Unknown operation or missing room");

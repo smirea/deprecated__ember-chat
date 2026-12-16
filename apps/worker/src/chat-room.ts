@@ -929,10 +929,10 @@ export class ChatRoom extends DurableObject<Env> {
    * nothing of it, or null once the room has heard that the bot's access ended, or the room was deleted,
    * after the Workspace checked, as it turns away a socket then, or when it has no such thread.
    */
-  async createBotMessage(roomId: RoomId, { bot, authorizedAt }: BotAccess, markup: string, cards: Card[] = [], threadId?: string): Promise<Message | string | null> {
+  async createBotMessage(roomId: RoomId, { bot, authorizedAt, ownerId }: BotAccess, markup: string, cards: Card[] = [], threadId?: string): Promise<Message | string | null> {
     return this.serially(async () => {
       const now = new Date().toISOString();
-      if (await this.revocationsFor(roomId).refuse([bot.id], authorizedAt)) return null;
+      if (await this.revocationsFor(roomId).refuse(ownerId ? [bot.id, ownerId] : [bot.id], authorizedAt)) return null;
       const store = this.storeFor(roomId);
       const inThread = threadId === undefined ? undefined : await this.inThread(store, threadId, false);
       if (inThread === null) return null;
@@ -1006,6 +1006,10 @@ export class ChatRoom extends DurableObject<Env> {
       const [page, total] = await Promise.all([store.pageAt(cursor, HISTORY_PAGE_SIZE), store.count()]);
       return page && { ...page, total };
     });
+  }
+
+  async aiMessage(roomId: RoomId, messageId: string) {
+    return this.serially(() => this.findUndeleted(this.storeFor(roomId), messageId));
   }
 
   /**
@@ -2129,6 +2133,17 @@ export class ChatRoom extends DurableObject<Env> {
         if (!message) throw new WebhookError("the message is gone");
         const webhook = await workspace(this.env).botWebhook(roomId, delivery.botId);
         if (!webhook) throw new WebhookError(NO_WEBHOOK);
+        if (webhook.personal) {
+          // A scheduled task's delivery log is visible to the T3 environment. Keep both chat contents and credentials out of it.
+          const response = await fetch(webhook.url, {
+            method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ event: "ember.message", room: roomId, id: message.id, thread: message.parentId, sender: delivery.author.id }),
+          }).catch(() => { throw new WebhookError("T3 webhook failed"); });
+          await response.body?.cancel();
+          if (!response.ok) throw new WebhookError(`T3 returned ${response.status}`);
+          return;
+        }
         const keep = (file: ArrivingFile) => this.keepReplyFile(roomId, webhook.bot, file);
         const { status, reply } = await postWebhook(webhook.url, await webhookPayload(this.env.SESSION_SECRET, roomId, delivery, webhook, message), keep);
         const refused = reply && (await this.postReply(roomId, webhook, reply, message.parentId));

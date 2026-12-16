@@ -163,7 +163,7 @@ export function PersonPage({ userId, me, onStartDirect, onPersonChanged, reloadP
         {person && (
           <div className="flex flex-col gap-x-[1ch] gap-y-4 wrap-anywhere">
             <Avatar person={person} />
-            {isAgent(person) && <AgentBadge className="mx-auto" />}
+            {"aiOwner" in person && person.aiOwner ? <AgentBadge personal /> : isAgent(person) && <AgentBadge className="mx-auto" />}
             {fetched?.agent && <AboutAgent name={person.name} agent={fetched.agent} meId={me.id} />}
             {person.role === "bot" ? (
               <>

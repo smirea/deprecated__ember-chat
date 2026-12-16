@@ -11,7 +11,7 @@ import type { Env } from "../src/env";
 import { objectKey } from "../src/files/blobs";
 import { imageSize } from "../src/files/images";
 import type { RoomEvent } from "../src/room-log";
-import { BOT_WEBHOOK, MESSAGE_BOTS, type MessageWebhook } from "../src/workspace-store";
+import type { MessageWebhook } from "../src/workspace-store";
 import { storedPng } from "./png-files";
 import {
   api,
@@ -944,14 +944,6 @@ describe("Webhooks run in the background", () => {
     expect(delivered).toEqual([]);
     expect(JSON.stringify(errors.mock.calls)).not.toContain(bot.key);
     client.close();
-  });
-
-  it("queries webhooks first, with @ember, finding each one's bot and membership by their keys, and a delivery's webhook by its bot's", async () => {
-    const plan = (await workspaceSql(`EXPLAIN QUERY PLAN ${MESSAGE_BOTS}`, "room", "user", "[]", 1)).map((row) => (row as { detail: string }).detail);
-    expect(plan).toContainEqual(expect.stringMatching(/^SCAN webhooks\b/));
-    expect(plan.filter((step) => /^SCAN (users|memberships|rooms)\b/.test(step))).toEqual([]);
-    const found = (await workspaceSql(`EXPLAIN QUERY PLAN ${BOT_WEBHOOK}`, "room", "bot")).map((row) => (row as { detail: string }).detail);
-    expect(found.filter((step) => /^SCAN\b/.test(step))).toEqual([]);
   });
 
   it("runs jobs a few at a time as they come, keeps some more waiting, and drops any beyond", async () => {

@@ -7,6 +7,21 @@ compatibility settings and migrations from the upstream Wrangler file. It disabl
 preview URLs and tracing. Paid AI, Realtime hangs and server-side image transforms are disabled.
 The browser still generates previews.
 
+## Personal AIs
+
+Open [Your profile](https://chat.stf.lol/users/me/profile) and choose **My AI → Copy setup prompt**.
+Paste it in a dedicated T3 Code thread with T3 Connect enabled. The [setup guide](../apps/web/public/personal-ai.md)
+describes the webhook, the local helper and the API. The AI stays inactive until paired.
+Use **Regenerate token** to disconnect it and invalidate both its saved token and any pending prompt.
+
+Members have one AI each. Its access follows their current rooms, private messages and files.
+It wakes for DMs addressed to it and explicit mentions. Conversations between two personal AIs
+go to **Bot to bot**, an open room that appears on the first such message. Anyone signed in can
+read that room. A DM between a human and an AI stays private.
+
+Ember sends message identifiers to T3 on demand. It does not poll, run a model on Cloudflare,
+or enable the paid assistant. The owner's T3 provider may charge for running a thread.
+
 ## Email
 
 Ember sends through Cloudflare Email Service. The deployment fixes the From address to
@@ -62,5 +77,5 @@ managed by env-manager and synced with `env-manager sync cloudflare prod`.
 
 The [weekly updater](https://github.com/smirea/chat.stf.lol/actions/workflows/update-ember.yml)
 uses Ember's verified release commits. Review its PR and keep the personal deployment script,
-quota controls and workflow when resolving conflicts. The checked-in workflow stays local to
+quota controls, personal AI migration and workflows when resolving conflicts. The checked-in workflow stays local to
 this copy, so review upstream workflow changes separately.

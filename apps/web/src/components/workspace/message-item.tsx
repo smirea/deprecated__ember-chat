@@ -244,7 +244,7 @@ function Author({ user }: { user: User }) {
           {listed.name}
         </PageLink>
       </strong>
-      {isAgent(listed) && <AgentBadge />}
+      {"aiOwner" in listed && listed.aiOwner ? <AgentBadge personal /> : isAgent(listed) && <AgentBadge />}
     </>
   );
 }

@@ -43,6 +43,7 @@ const TABLES: Record<Exclude<Scope, "search">, string[]> = {
     "pending_readers",
     "pending_reindexes",
     "pending_revocations",
+    "personal_ai",
     "push_subscriptions",
     "recent_searches",
     "reports",
@@ -130,7 +131,7 @@ describe("Durable Object SQLite or D1", () => {
     expect(SEARCH_MIGRATIONS.map((m) => m.name)).toEqual(TEST_SEARCH_MIGRATIONS!.map((m) => m.name));
   });
 
-  it("gives each kind of object only its own tables, and D1 every kind's", async () => {
+  it("keeps personal AI accounts with the workspace and each object’s tables together in D1", async () => {
     const names = (tables: string[]) => tables.map((name) => ({ name }));
     expect(await objectSql(searchIndexStub(), MIGRATED_TABLES)).toEqual(names(SEARCH_TABLES));
     const db = sharedD1();

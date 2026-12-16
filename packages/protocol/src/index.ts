@@ -252,6 +252,8 @@ export type UserStatus = "active" | "deactivated" | "banned" | "suspended";
 
 /** Someone as the people directory lists them. */
 export interface DirectoryUser extends User {
+  aiOwner?: UserId;
+  inheritsAvatar?: true;
   /** The username they picked, which typing @ finds them by too, as `usernameOf` keeps one. Left out while they have none. */
   username?: string;
   /** What they say about themselves, or null when they haven't said. */
@@ -1365,6 +1367,7 @@ export interface HostInfo {
 
 /** What the app asks first (`GET /api/bootstrap`): whether Ember is set up, and who this browser is signed in as. */
 export interface Bootstrap {
+  personalAi?: true;
   /** "pending" until first run creates the workspace and its first administrator. */
   setup: "pending" | "complete";
   /** What setting Ember up takes from here, while it's pending. */
