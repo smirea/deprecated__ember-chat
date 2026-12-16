@@ -1,3 +1,4 @@
+import { quotaFailure } from "./quota";
 import {
   AVATAR_PATH,
   CANT_EMAIL_CODES,
@@ -529,6 +530,9 @@ async function changeAccount(request: Request, env: Env): Promise<Response> {
   const credentials = await credentialsOf(request, env);
   if (!credentials) return problem(401, "Not signed in");
   const changes = parseAccountChanges(await jsonBodyOf(request));
+  if (env.QUOTA && typeof changes !== "string" && changes.customDomain !== undefined && changes.customDomain !== "chat.stf.lol") {
+    return problem(403, "This domain is managed by the deployment.");
+  }
   const refusal =
     typeof changes === "string" ? changes : ((await addressRefusal(changes.customDomain, request, env, credentials)) ?? (await memberfulRefusal(changes.settings, env)) ?? (await ssoRefusal(changes.settings, env)));
   // Changes that are refused change nothing, but who's asking is still checked first.
@@ -2135,6 +2139,8 @@ async function route(request: Request, env: Env, pathname: string): Promise<Resp
  * filtered out of its address, as Campfire's log filters it.
  */
 function failure(request: Request, pathname: string, error: unknown): Response {
+  const quota = quotaFailure(error);
+  if (quota) return quota;
   // A JSON body over the limit is refused as too large, rather than failed on.
   if (error instanceof BodyTooLarge) return problem(413, error.message);
   const holdsSecrets = pathname === "/api/first_run" || pathname === "/api/first_run/check" || pathname === RECOVERY_PATH;

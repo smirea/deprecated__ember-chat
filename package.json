@@ -15,7 +15,7 @@
     "test:features": "pnpm --filter @ember/e2e test:e2e --project features",
     "test:mobile": "pnpm --filter @ember/e2e test:e2e --project 'mobile *'",
     "screenshots": "pnpm --filter @ember/e2e test:e2e --project screenshots --update-snapshots",
-    "deploy": "node apps/worker/scripts/deploy.ts",
+    "deploy": "node apps/worker/scripts/chat.ts deploy",
     "vapid:keys": "node apps/worker/scripts/vapid-keys.ts",
     "perf": "pnpm --filter @ember/perf start",
     "seed": "node apps/worker/scripts/seed.ts"
@@ -42,5 +42,8 @@
         "description": "Holds messages only if STORAGE_BACKEND is `d1`, up to 500 MB on Workers Free or 10 GB on Workers Paid. Each Ember needs its own, so if this is another Ember's, choose Create new."
       }
     }
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
   }
 }

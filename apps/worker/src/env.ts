@@ -13,6 +13,8 @@ import type { Workspace } from "./workspace";
 export type StorageBackend = "do-sqlite" | "d1";
 
 export interface Env {
+  QUOTA?: DurableObjectNamespace<import("./quota").ChatQuota>;
+  QUOTA_TRIP_SECRET?: string;
   ASSETS: AssetFetcher;
   CHAT_ROOM: DurableObjectNamespace<ChatRoom>;
   WORKSPACE: DurableObjectNamespace<Workspace>;
@@ -30,6 +32,7 @@ export interface Env {
    * keeps none: uploading answers 503 and a file's address 404.
    */
   FILES?: FileStore;
+  CHAT_FILES?: FileStore;
   /**
    * Optional server-side image transformer (Cloudflare Images on Cloudflare), which makes the preview
    * of a picture that came without one, as from a bot or a browser that couldn't read it, where its

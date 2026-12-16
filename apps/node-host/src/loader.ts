@@ -60,6 +60,8 @@ const MANAGED_SOURCE_ROOTS = [
 ] as const;
 
 const WORKER_DIR = path.join(REPO_ROOT, "apps/worker");
+// Node refuses to strip TypeScript in node_modules. This dependency ships its sources.
+const SYNC_ENGINE_ROOT = realpathSafe(path.join(WORKER_DIR, "node_modules/sync-engine/packages"));
 const WEB_PUBLIC_DIR = path.join(REPO_ROOT, "apps/web/public");
 const DEFAULT_WORKER_ENTRY = path.join(REPO_ROOT, "apps/worker/src/index.ts");
 
@@ -114,6 +116,7 @@ function isInsideNodeModules(filePath: string): boolean {
 }
 
 function isManagedSource(filePath: string): boolean {
+  if (isUnderDir(filePath, SYNC_ENGINE_ROOT)) return true;
   if (isInsideNodeModules(filePath)) {
     return false;
   }

@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      zod:
+        specifier: ^4.6.5
+        version: 4.6.5
     devDependencies:
       typescript:
         specifier: ^5.9.3
@@ -136,6 +140,9 @@ importers:
       parse5:
         specifier: ^8.0.1
         version: 8.0.1
+      sync-engine:
+        specifier: github:smirea/sync-engine#ae13ba1ff455c4aac615c0c3f2dc732df42033d3
+        version: https://codeload.github.com/smirea/sync-engine/tar.gz/ae13ba1ff455c4aac615c0c3f2dc732df42033d3(@cloudflare/workers-types@5.20261012.1)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: ^1.4.0
@@ -2143,6 +2150,101 @@ packages:
     resolution: {integrity: sha512-1gxPBJpI/pcjQhKgIU91II6Wkay+dLcN3M6rf2uwP8hRur3HtQXjVrdAK3sjC0piaEuxzMwjXChcETiJl47lAQ==}
     engines: {node: '>=18'}
 
+  drizzle-orm@0.45.4:
+    resolution: {integrity: sha512-NiM1YZpJ2UxyeE67DpDDZ+Tsw4YLX3trSlkNT7Tm9eKoUNb1LvaAaQzXgYQsWs+AQ9TUmmwMmBOCXuqqxUWKKQ==}
+    peerDependencies:
+      '@aws-sdk/client-rds-data': '>=3'
+      '@cloudflare/workers-types': '>=4'
+      '@electric-sql/pglite': '>=0.2.0'
+      '@libsql/client': '>=0.10.0'
+      '@libsql/client-wasm': '>=0.10.0'
+      '@neondatabase/serverless': '>=0.10.0'
+      '@netlify/db': '>=0.4.0'
+      '@op-engineering/op-sqlite': '>=2'
+      '@opentelemetry/api': ^1.4.1
+      '@planetscale/database': '>=1.13'
+      '@prisma/client': '*'
+      '@tidbcloud/serverless': '*'
+      '@types/better-sqlite3': '*'
+      '@types/pg': '*'
+      '@types/sql.js': '*'
+      '@upstash/redis': '>=1.34.7'
+      '@vercel/postgres': '>=0.8.0'
+      '@xata.io/client': '*'
+      better-sqlite3: '>=7'
+      bun-types: '*'
+      expo-sqlite: '>=14.0.0'
+      gel: '>=2'
+      knex: '*'
+      kysely: '*'
+      mysql2: '>=2'
+      pg: '>=8'
+      postgres: '>=3'
+      prisma: '*'
+      sql.js: '>=1'
+      sqlite3: '>=5'
+    peerDependenciesMeta:
+      '@aws-sdk/client-rds-data':
+        optional: true
+      '@cloudflare/workers-types':
+        optional: true
+      '@electric-sql/pglite':
+        optional: true
+      '@libsql/client':
+        optional: true
+      '@libsql/client-wasm':
+        optional: true
+      '@neondatabase/serverless':
+        optional: true
+      '@netlify/db':
+        optional: true
+      '@op-engineering/op-sqlite':
+        optional: true
+      '@opentelemetry/api':
+        optional: true
+      '@planetscale/database':
+        optional: true
+      '@prisma/client':
+        optional: true
+      '@tidbcloud/serverless':
+        optional: true
+      '@types/better-sqlite3':
+        optional: true
+      '@types/pg':
+        optional: true
+      '@types/sql.js':
+        optional: true
+      '@upstash/redis':
+        optional: true
+      '@vercel/postgres':
+        optional: true
+      '@xata.io/client':
+        optional: true
+      better-sqlite3:
+        optional: true
+      bun-types:
+        optional: true
+      expo-sqlite:
+        optional: true
+      gel:
+        optional: true
+      knex:
+        optional: true
+      kysely:
+        optional: true
+      mysql2:
+        optional: true
+      pg:
+        optional: true
+      postgres:
+        optional: true
+      prisma:
+        optional: true
+      sql.js:
+        optional: true
+      sqlite3:
+        optional: true
+
   emoji-regex@10.6.0:
     resolution: {integrity: sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A==}
 
@@ -2777,6 +2879,18 @@ packages:
   supports-color@10.2.2:
     resolution: {integrity: sha512-SS+jx45GF1QjgEXQx4NJZV9ImqmO2NPz5FNsIHrsDjh2YsHnawpan7SNQ1o8NuhrbHZy9AZhIoCUiCeaW/C80g==}
     engines: {node: '>=18'}
+
+  sync-engine@https://codeload.github.com/smirea/sync-engine/tar.gz/ae13ba1ff455c4aac615c0c3f2dc732df42033d3:
+    resolution: {tarball: https://codeload.github.com/smirea/sync-engine/tar.gz/ae13ba1ff455c4aac615c0c3f2dc732df42033d3}
+    version: 0.0.0
+    peerDependencies:
+      '@cloudflare/workers-types': ^4.20251011.0
+      '@sqlite.org/sqlite-wasm': 3.54.1-build1
+    peerDependenciesMeta:
+      '@cloudflare/workers-types':
+        optional: true
+      '@sqlite.org/sqlite-wasm':
+        optional: true
 
   tailwindcss@4.3.3:
     resolution: {integrity: sha512-gOhV3P7ufE62QDGg1zVaTgCR+EtPv92k2nIhVcVKcLmxT1sUBsQGhnZj175j+MqRt4zLF7ic+sCYjfhxMxj7YQ==}
@@ -4928,6 +5042,12 @@ snapshots:
     dependencies:
       type-fest: 4.41.0
 
+  drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261012.1)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1):
+    optionalDependencies:
+      '@cloudflare/workers-types': 5.20261012.1
+      '@libsql/client': 0.18.0
+      '@opentelemetry/api': 1.9.1
+
   emoji-regex@10.6.0: {}
 
   emoji-regex@8.0.0: {}
@@ -5613,6 +5733,43 @@ snapshots:
   stubborn-utils@1.0.2: {}
 
   supports-color@10.2.2: {}
+
+  sync-engine@https://codeload.github.com/smirea/sync-engine/tar.gz/ae13ba1ff455c4aac615c0c3f2dc732df42033d3(@cloudflare/workers-types@5.20261012.1)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1):
+    dependencies:
+      drizzle-orm: 0.45.4(@cloudflare/workers-types@5.20261012.1)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)
+      zod: 4.6.5
+    optionalDependencies:
+      '@cloudflare/workers-types': 5.20261012.1
+    transitivePeerDependencies:
+      - '@aws-sdk/client-rds-data'
+      - '@electric-sql/pglite'
+      - '@libsql/client'
+      - '@libsql/client-wasm'
+      - '@neondatabase/serverless'
+      - '@netlify/db'
+      - '@op-engineering/op-sqlite'
+      - '@opentelemetry/api'
+      - '@planetscale/database'
+      - '@prisma/client'
+      - '@tidbcloud/serverless'
+      - '@types/better-sqlite3'
+      - '@types/pg'
+      - '@types/sql.js'
+      - '@upstash/redis'
+      - '@vercel/postgres'
+      - '@xata.io/client'
+      - better-sqlite3
+      - bun-types
+      - expo-sqlite
+      - gel
+      - knex
+      - kysely
+      - mysql2
+      - pg
+      - postgres
+      - prisma
+      - sql.js
+      - sqlite3
 
   tailwindcss@4.3.3: {}
 

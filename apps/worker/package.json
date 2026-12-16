@@ -18,7 +18,8 @@
     "@modelcontextprotocol/server": "2.4.0",
     "entities": "8.1.0",
     "marked": "18.1.0",
-    "parse5": "^8.0.1"
+    "parse5": "^8.0.1",
+    "sync-engine": "github:smirea/sync-engine#ae13ba1ff455c4aac615c0c3f2dc732df42033d3"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.4.0",

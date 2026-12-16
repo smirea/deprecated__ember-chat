@@ -1,3 +1,4 @@
+import { withFiles } from "./files/budget";
 import { domainToUnicode } from "node:url";
 import { DurableObject, timingSafeEqual } from "./runtime";
 import {
@@ -1110,6 +1111,8 @@ function signsInElsewhereAlone(
  */
 const PICTURE_RESERVATION_MS = 60 * 60 * 1000;
 
+declare const CHAT_DOMAIN: string | null;
+
 /** The rooms `LEGACY_ROOMS` lists, leaving out anything that couldn't be a room's id. */
 const legacyRooms = (env: Env): RoomId[] => (env.LEGACY_ROOMS ?? "").split(",").map((id) => id.trim()).filter(isRoomId);
 
@@ -1329,7 +1332,7 @@ export class Workspace extends DurableObject<Env> {
   private readonly liftedBans = new Map<UserId, string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
+    super(ctx, withFiles(env));
     // As in rooms, the runtime answers the app's heartbeats without waking the Workspace.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
     this.db = openDb(env, ctx.storage, "workspace");
@@ -1472,7 +1475,10 @@ export class Workspace extends DurableObject<Env> {
     if (this.knownAccount) return this.knownAccount;
     const changes = this.accountChanges;
     const stored = await this.store.account();
-    const account = stored && (await this.withSsoSetUp(stored));
+    const available = stored && this.env.QUOTA
+      ? { ...stored, customDomain: CHAT_DOMAIN, huddles: null, assistant: null, resendApiKey: null }
+      : stored;
+    const account = available && (await this.withSsoSetUp(available));
     if (changes === this.accountChanges) this.knownAccount = account;
     return account;
   }

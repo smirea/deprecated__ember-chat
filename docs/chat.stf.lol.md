@@ -1,0 +1,54 @@
+# Personal Ember deployment
+
+[chat.stf.lol](https://chat.stf.lol) runs the existing `ember` Worker with its original
+Durable Object namespaces, session keys, web push keys and private `ember` R2 Standard bucket.
+The production configuration in [chat.ts](../apps/worker/scripts/chat.ts) takes Ember's assets,
+compatibility settings and migrations from the upstream Wrangler file. It disables workers.dev,
+preview URLs and tracing. Paid AI, Realtime hangs, server-side image transforms and outgoing
+email are disabled. The browser still generates previews.
+
+## File budget
+
+The Worker reserves capacity in one Durable Object before each R2 operation. These limits are
+25% of the [R2 Standard free allowances](https://developers.cloudflare.com/r2/pricing/).
+
+| Resource | Maximum | When it becomes available again |
+| --- | ---: | --- |
+| Stored bytes | 2,500,000,000 | After Ember confirms deletion of a tracked object |
+| Class A, including writes, lists and multipart operations | 250,000 | Rolling 31 UTC days |
+| Class B, including reads and metadata checks | 2,500,000 | Rolling 31 UTC days |
+
+The storage limit is instantaneous. The request window includes today and the preceding 30
+UTC dates, even across month boundaries. Read reservations come in blocks of up to 64.
+The initial reserve covers both existing images and a margin for setup requests.
+Failed or abandoned uploads, overwritten objects and unused read reservations may leave
+less capacity available than the bucket reports. A blocked file request returns 503.
+Text chat and deletions can continue.
+
+R2 bills across the whole account. Other projects and direct bucket access can consume the
+remaining free allowance. Only use this bucket through the deployed app. Keep Workers on Free.
+
+## Operations
+
+Use Node 22.22.2 and the pinned pnpm version. Build with `pnpm build`, inspect
+`pnpm run deploy --dry-run`, then use `pnpm run deploy`. Cloudflare runs the build and deploy
+on pushes to `master`. Check `/api/health` and `/api/bootstrap` after deployment.
+
+The SQLite budget reserves blocks against 250,000 reads and 20,000 writes per UTC day
+across the workspace, rooms and search. A trip blocks requests until UTC midnight.
+Existing isolates check at most a minute apart as traffic arrives. Idle time needs no polling.
+
+To read the counters without printing the control secret, run this from the repository root.
+
+```sh
+env-manager run --env prod -- bun -e 'const r = await fetch("https://chat.stf.lol/internal/quota", {headers: {Authorization: "Bearer " + process.env.QUOTA_TRIP_SECRET}}); console.log(r.status, await r.json())'
+```
+
+For an emergency stop, `POST /internal/quota-trip` takes the same bearer token and JSON
+containing today's UTC `day` in `YYYY-MM-DD` format. This stops chat too. The secret is
+managed by env-manager and synced with `env-manager sync cloudflare prod`.
+
+The [weekly updater](https://github.com/smirea/chat.stf.lol/actions/workflows/update-ember.yml)
+uses Ember's verified release commits. Review its PR and keep the personal deployment script,
+quota controls and workflow when resolving conflicts. The checked-in workflow stays local to
+this copy, so review upstream workflow changes separately.

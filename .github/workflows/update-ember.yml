@@ -1,0 +1,45 @@
+name: Update Ember
+
+on:
+  schedule:
+    - cron: "23 14 * * 1"
+  workflow_dispatch:
+    inputs:
+      beta:
+        description: Take Ember's newest beta, where one is newer than its newest release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-ember
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'smirea/chat.stf.lol' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Pinned to commits, not tags, because this job can push to the repository: a moved tag can't
+      # change what runs. These are the commits the tags beside them pointed at.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # All of it: the copy's first commit and its updates' say which of Ember's it has.
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Whether the box for a beta was ticked, which a weekly run leaves blank.
+          EMBER_BETA: ${{ inputs.beta }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: node apps/worker/scripts/update-ember.ts --publish

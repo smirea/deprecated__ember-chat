@@ -46,6 +46,7 @@ export type Sender = ResendSender | { provider: "cloudflare"; binding: EmailSend
  * null while there's none of them, when Ember can't send email.
  */
 export function senderOf(env: Env, savedKey: string | null): Sender | null {
+  if (env.QUOTA) return null;
   const secret = env.RESEND_API_KEY?.trim();
   const apiKey = secret || savedKey;
   if (apiKey) return { provider: "resend", apiKey, secret: Boolean(secret), api: resendApiOf(env) };

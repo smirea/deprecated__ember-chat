@@ -1,3 +1,4 @@
+import { withFiles } from "./files/budget";
 import { DurableObject } from "./runtime";
 import {
   ASSISTANT_ID,
@@ -540,7 +541,7 @@ export class ChatRoom extends DurableObject<Env> {
   private readonly hangMessage: HangMessage;
 
   constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
+    super(ctx, withFiles(env));
     // Heartbeats are answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
     this.hang = new Hang(ctx, env, (time) => this.serially(() => this.checkHangBy(time)), (pushes) => this.push(pushes), (hang) => this.serially(() => this.keepHangMessage(hang)));

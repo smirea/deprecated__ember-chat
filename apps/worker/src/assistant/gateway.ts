@@ -831,6 +831,7 @@ function providerEndpointsOf(env: Env): string {
 
 /** The origin of the browser tests' stand-in for Cloudflare, which `AI_GATEWAY_URL` names at a loopback address, or null without one. */
 function standInOf(env: Env): string | null {
+  if (env.QUOTA) throw new Error("Disabled on the free plan");
   const standIn = URL.parse(env.AI_GATEWAY_URL?.trim() ?? "");
   return standIn && isLoopback(standIn) ? standIn.origin : null;
 }

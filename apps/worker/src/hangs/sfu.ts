@@ -50,6 +50,7 @@ export interface RoomHangs {
  * `REALTIME_SFU_URL` names at a loopback address, or Cloudflare's own.
  */
 export function sfuApiOf(env: Env): string {
+  if (env.QUOTA) throw new Error("Disabled on the free plan");
   const standIn = URL.parse(env.REALTIME_SFU_URL?.trim() ?? "");
   return standIn && isLoopback(standIn) ? `${standIn.origin}/v1` : SFU_API;
 }

@@ -380,7 +380,8 @@ export async function uploadPart(request: Request, env: Env, roomId: RoomId, key
   // A part after the first, or the first again, once the first has started the upload.
   if (upload.multipartUploadId === null) return problem(409, "The first part goes first");
   const multipart = files.resumeMultipartUpload(objectKey(key), upload.multipartUploadId);
-  const part = await multipart.uploadPart(n, request.body!).catch(async (error: unknown) => {
+  const body = env.QUOTA ? await request.arrayBuffer() : request.body!;
+  const part = await multipart.uploadPart(n, body).catch(async (error: unknown) => {
     // A request that put the parts together but didn't live to post the file left it whole, and no
     // upload to add a part to, so this posts it in its place.
     if (!(await isWhole(files, upload))) throw error;

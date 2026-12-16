@@ -9,15 +9,11 @@
   // when they name a host in this Worker's own zone, rather than straight to its origin. nodejs_compat
   // is for node:crypto's scrypt, which hashes passwords natively (apps/worker/src/passwords.ts).
   "compatibility_flags": ["global_fetch_strictly_public", "nodejs_compat"],
-  // `enabled` alone turns on logs; traces time each fetch, RPC and Durable Object SQL statement.
-  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "observability": { "enabled": false },
   // Lets production CPU and heap profiles and exception stacks name our source files.
   "upload_source_maps": true,
-  // Ember answers at its workers.dev address until an administrator gives it a domain of its own, and goes
-  // back there from one (docs/self-hosting.md#a-custom-domain), so every deploy keeps that address on.
-  // Preview URLs stay off: Cloudflare makes no Version URLs for a Worker with Durable Objects, and the
-  // Previews below can't run Ember.
-  "workers_dev": true,
+  // Local development and upstream tests. Only pnpm run deploy publishes the personal configuration.
+  "workers_dev": false,
   "preview_urls": false,
   // Workers Builds builds each branch but the production one as a Preview, which `wrangler preview` won't
   // make without this block. Empty, it gives a Preview none of the bindings below, and preview_urls gives
@@ -90,5 +86,5 @@
   // `pnpm run deploy` binds it only for "d1", making it first if the account has none of this name, and
   // applying apps/worker/migrations/ to it. `wrangler dev` keeps one on this machine, which
   // `pnpm --filter @ember/worker d1:migrate:local` migrates.
-  "d1_databases": [{ "binding": "DB", "database_name": "ember", "migrations_dir": "apps/worker/migrations","database_id": "49c38b6e-f1f3-4b5f-bce7-20c94078aa4b" }]
+  "d1_databases": [{ "binding": "DB", "database_name": "ember", "migrations_dir": "apps/worker/migrations" }]
 }

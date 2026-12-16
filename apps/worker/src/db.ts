@@ -1,3 +1,4 @@
+import { admission, meter } from "./quota";
 import type { Env } from "./env";
 import { migrate, type Scope } from "./migrations";
 
@@ -25,16 +26,22 @@ export interface Db {
   batch(statements: Statement[]): Promise<unknown[][]>;
 }
 
-function durableObjectDb(storage: DurableObjectStorage): Db {
+function durableObjectDb(storage: DurableObjectStorage, admit?: () => Promise<void> | undefined): Db {
   const { sql } = storage;
   return {
     async all<T>(query: string, ...params: Value[]) {
+      const ready = admit?.();
+      if (ready) await ready;
       return rowsOf(sql.exec(query, ...params)) as T[];
     },
     async run(query: string, ...params: Value[]) {
+      const ready = admit?.();
+      if (ready) await ready;
       sql.exec(query, ...params);
     },
     async batch(statements: Statement[]) {
+      const ready = admit?.();
+      if (ready) await ready;
       // `sql.exec` can't run BEGIN, so the transaction comes from the storage API instead. Its
       // statements return few rows or none, where `rowsOf` costs more than `toArray`: with it,
       // profiles showed posting a message slower.
@@ -108,6 +115,7 @@ export function openDb(env: Env, storage: DurableObjectStorage, scope: Scope): D
     const shared = sharedDb(env);
     if (shared) return shared;
   }
-  migrate(storage, scope);
-  return durableObjectDb(storage);
+  const metered = meter(env, storage);
+  metered.quota.exempt(() => migrate(metered.storage, scope));
+  return durableObjectDb(metered.storage, env.QUOTA && admission(env.QUOTA, metered.quota));
 }

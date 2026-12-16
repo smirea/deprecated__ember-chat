@@ -1,3 +1,19 @@
+# [chat.stf.lol](https://chat.stf.lol)
+
+This is [smirea/chat.stf.lol](https://github.com/smirea/chat.stf.lol), a personal deployment of
+[Ember](https://github.com/NYLLON-SOFTWARE/ember). The feature list below describes upstream Ember.
+
+- Cloudflare Workers Builds deploys `master` with `pnpm run build` and `pnpm run deploy`. Use
+  `pnpm run deploy --dry-run` to inspect the production bindings. Plain `wrangler deploy` uses
+  the upstream development configuration and would bypass these limits.
+- [Update Ember](https://github.com/smirea/chat.stf.lol/actions/workflows/update-ember.yml) checks for
+  verified releases on Mondays at 14:23 UTC or on demand. The imported beta follows betas through
+  the next stable release, then stable releases. Review the update PR before merging, especially
+  changes to deployment, migrations, storage or paid APIs. Merging publishes the update.
+- [Personal deployment notes](docs/chat.stf.lol.md) cover file limits, service availability and quota checks.
+
+---
+
 <p align="center">
   <img src="docs/screenshots/banner.png" alt="Ember: team chat that's yours, on your own Cloudflare account. Open source, deployed in one click, with no per-seat fees, and every message kept.">
 </p>
