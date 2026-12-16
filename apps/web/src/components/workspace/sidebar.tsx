@@ -517,15 +517,15 @@ function DirectRow({ room, meId, current, unreadId, mutedId, hang, onClick }: Di
         {members.length > 1 ? (
           // Campfire's `.avatar__group` (avatars.css): two to a row, centered on the 20px a single avatar takes,
           // each round at its full size, as columns sized to them keep it.
-          <span aria-hidden="true" className={cn("grid size-5 shrink-0 grid-cols-[repeat(2,min-content)] grid-rows-[min-content] place-content-center gap-px touch:size-6", mutedId && MUTED_FACES)}>
+          <span aria-hidden="true" className={cn("grid size-5 shrink-0 grid-cols-[repeat(2,min-content)] grid-rows-[min-content] place-content-center gap-px text-xs has-[.ai-face]:w-fit touch:size-6 touch:has-[.ai-face]:w-fit", mutedId && MUTED_FACES)}>
             {members.slice(0, MAX_FACES).map((member) => (
-              <UserAvatar key={member.id} user={member} className="size-3 max-w-none touch:size-3.5" />
+              <UserAvatar compact key={member.id} user={member} className="size-3 max-w-none touch:size-3.5" />
             ))}
           </span>
         ) : (
           members.map((member) => (
             <span key={member.id} className={cn("relative flex shrink-0", mutedId && MUTED_FACES)}>
-              <UserAvatar user={member} className="size-5 touch:size-6" />
+              <UserAvatar compact user={member} className="size-5 touch:size-6" />
               {paused ? (
                 <PausedMark
                   presence={presence}

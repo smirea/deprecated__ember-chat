@@ -40,6 +40,7 @@ export function userIdFromSgid(sgid: string): string | undefined {
 
 /** Someone as a mention shows them, by their avatar too. */
 export interface MentionCard extends MentionUser {
+  aiOwner?: string;
   /** Their avatar's address. */
   avatarUrl: string;
   /** Whether their avatar inverts its colors in dark mode. */
@@ -51,8 +52,8 @@ export interface MentionCard extends MentionUser {
  * Unlike Campfire's, its avatar doesn't link to the person's page, which would leave what's being
  * written: a click on it picks the mention, to move or delete it, as a click on the name does.
  */
-export function mentionContent({ id, name, avatarUrl, avatarInvertDark }: MentionCard): string {
-  return `<span class="mention" sgid="${htmlEscape(mentionSgid(id))}">${avatarTag(avatarUrl, avatarInvertDark)} ${htmlEscape(name)}</span>`;
+export function mentionContent({ id, name, avatarUrl, avatarInvertDark, aiOwner }: MentionCard): string {
+  return `<span class="mention${aiOwner ? " mention--ai" : ""}" sgid="${htmlEscape(mentionSgid(id))}">${avatarTag(avatarUrl, avatarInvertDark, !!aiOwner)} ${htmlEscape(name)}</span>`;
 }
 
 /**
@@ -89,9 +90,10 @@ export interface PromptCard extends MentionCard {
 export function mentionPromptItem(person: PromptCard): string {
   const name = htmlEscape(person.name);
   const username = person.username ? ` <span class="autocompletable__username">@${htmlEscape(person.username)}</span>` : "";
-  const badge = person.agent ? ` <span class="autocompletable__badge">Agent</span>` : "";
+  const kind = person.aiOwner ? "AI" : person.agent ? "Agent" : "";
+  const badge = kind ? ` <span class="autocompletable__badge">${kind}</span>` : "";
   return `<lexxy-prompt-item search="${name}" sgid="${htmlEscape(mentionSgid(person.id))}">
-  <template type="menu"><span class="autocomplete__item">${avatarTag(person.avatarUrl, person.avatarInvertDark)}<span class="autocompletable__name">${name}</span>${username}${badge}</span></template>
+  <template type="menu"><span class="autocomplete__item${person.aiOwner ? " autocomplete__item--ai" : ""}">${avatarTag(person.avatarUrl, person.avatarInvertDark)}<span class="autocompletable__name">${name}</span>${username}${badge}</span></template>
   <template type="editor">${mentionContent(person)}</template>
 </lexxy-prompt-item>
 `;
@@ -176,8 +178,8 @@ export function writtenMentions(parse: HtmlParser, markup: string): MentionUser[
 }
 
 /** Campfire's `avatar_tag` (users/avatars_helper.rb), without its link: an image screen readers skip. */
-const avatarTag = (url: string, invertDark?: boolean) =>
-  `<img class="${invertDark ? "avatar avatar--invert-dark" : "avatar"}" aria-hidden="true" src="${htmlEscape(url)}" width="48" height="48">`;
+const avatarTag = (url: string, invertDark?: boolean, ai = false) =>
+  `<img class="${invertDark ? "avatar avatar--invert-dark" : "avatar"}" ${ai ? 'alt="AI"' : 'aria-hidden="true"'} src="${htmlEscape(url)}" width="48" height="48">`;
 
 /** Whom a body's attachments mention, as their sgids say before anyone is looked up. */
 export interface Mentions {

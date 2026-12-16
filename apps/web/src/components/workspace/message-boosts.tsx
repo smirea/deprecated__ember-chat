@@ -8,6 +8,7 @@ import { useHold } from "@/hooks/use-hold";
 import { useScrollIntoView } from "@/hooks/use-scroll-into-view";
 import { pressedAlone } from "@/lib/keyboard";
 import { cn } from "@/lib/utils";
+import { AiProgress } from "./ai-progress";
 import type { MessageActions } from "./message-item";
 import { UserAvatar } from "./user-avatar";
 
@@ -108,6 +109,7 @@ export function MessageBoosts({ message, me, threaded, actions, customizing, cus
         threaded ? "touch:pr-1.5" : "touch:pr-[38px]",
       )}
     >
+      {!!message.aiActivity?.length && <AiProgress activity={message.aiActivity} />}
       <ul aria-label="Reactions" className="flex flex-wrap gap-x-[0.4ch] empty:hidden">
         {groupBoosts(message.boosts).map((group) => (
           <BoostChip key={group.content} group={group} me={me} onToggle={actions && (() => toggle(group))} />
@@ -117,7 +119,7 @@ export function MessageBoosts({ message, me, threaded, actions, customizing, cus
         <CustomReaction me={me} fieldRef={customField} onAdd={add} onCancel={cancel} />
       ) : (
         actions &&
-        message.boosts.length > 0 && (
+        (message.boosts.length > 0 || !!message.aiActivity?.length) && (
           // A pill the size of the reactions beside it, as Slack's Add reaction is, in a button that takes a
           // finger's taps 44px across on touch screens. Its hit area can't spread past the pill instead, as the
           // next message would cover it.

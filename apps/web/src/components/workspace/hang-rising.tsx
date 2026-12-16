@@ -67,7 +67,7 @@ export function RisingReactions({ hang }: { hang: JoinedHang }) {
             return (
               <li key={emoji}>
                 <button type="button" title={`React with ${emoji} too`} aria-label={`${you ? "You" : nameOf(user)}${count} ${emoji}: react with ${emoji} too`} onClick={() => reactInHang(emoji)} className={PILL}>
-                  {you ? "You" : <UserAvatar user={user} className="size-5" />}
+                  {you ? "You" : <UserAvatar compact user={user} className="size-5" />}
                   {count && <span>{count.trim()}</span>}
                   <span className="text-base leading-none">{emoji}</span>
                 </button>

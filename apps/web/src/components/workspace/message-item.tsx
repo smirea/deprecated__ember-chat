@@ -126,7 +126,7 @@ function ThreadSummary({ message }: { message: Message }) {
     >
       <span aria-hidden className="flex flex-none gap-1">
         {people.map((person) => (
-          <UserAvatar key={person.id} user={person} square className="block size-6 rounded-[4px]" />
+          <UserAvatar compact key={person.id} user={person} square className="block size-6 rounded-[4px]" />
         ))}
       </span>
       <strong className="flex-none font-bold text-link">{repliesLabel(count)}</strong>
@@ -502,7 +502,7 @@ export const MessageItem = memo(function MessageItem({ message, me, threaded: fo
 
           {pending && message.failed && <p className="col-span-full text-xs text-destructive">Not sent</p>}
 
-          {(message.boosts.length > 0 || customizing) && (
+          {(message.boosts.length > 0 || !!message.aiActivity?.length || customizing) && (
             <MessageBoosts
               message={message}
               me={me}

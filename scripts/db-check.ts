@@ -13,6 +13,7 @@ Bun.plugin({
 const { MIGRATIONS } = await import("../apps/worker/src/migrations");
 const { AVATAR_OWNER, MESSAGE_BOTS, BOT_WEBHOOK, MENTIONABLE_MEMBERS } = await import("../apps/worker/src/workspace-store");
 const { AI_CLAIM, AI_PROVISION, AI_RECORD, AI_ROOM, AI_HANDLE_TAKEN, AI_TARGET } = await import("../apps/worker/src/personal-ai-store");
+const { MESSAGE_BY_ID, NEWEST_MESSAGES, NEWEST_REPLIES, DELIVER_TO_AI, PENDING_REPLIES, START_AI_REPLY, FINISH_AI_REPLY } = await import("../apps/worker/src/store");
 
 for (const upgrade of [false, true]) {
   const db = new Database(":memory:");
@@ -43,5 +44,31 @@ for (const upgrade of [false, true]) {
   }
   assert.deepEqual(db.query("PRAGMA foreign_key_check").all(), []);
   db.close();
+
+  const room = new Database(":memory:");
+  for (const migration of MIGRATIONS) {
+    if (migration.scope !== "room") continue;
+    if (upgrade && migration.name === "0102_ai_activity.sql") {
+      room.exec(`INSERT INTO messages (id, room_id, client_message_id, creator_id, creator_name, body, created_at, updated_at)
+        VALUES ('ping', 'room', 'client', 'owner', 'Owner', 'Hello', '', '');
+        INSERT INTO boosts VALUES ('marker', 'room', 'ping', 'ai', 'Bot', '👀', '')`);
+    }
+    room.exec(migration.sql);
+  }
+  for (const sql of [MESSAGE_BY_ID, NEWEST_MESSAGES, NEWEST_REPLIES, PENDING_REPLIES, START_AI_REPLY, FINISH_AI_REPLY]) {
+    const plan = room.query("EXPLAIN QUERY PLAN " + sql).all() as { detail: string }[];
+    assert.ok(plan.some(({ detail }) => detail.startsWith("SEARCH boosts ")), JSON.stringify(plan));
+    assert.ok(!plan.some(({ detail }) => /^SCAN (boosts|messages|replies|later|latest|parents)\b/.test(detail)), JSON.stringify(plan));
+  }
+  assert.deepEqual(room.query(PENDING_REPLIES).values("room", "ai"), []);
+  if (upgrade) {
+    room.run(DELIVER_TO_AI, ["activity", "room", "ping", "ai", "Bot", "sent"]);
+    room.run(START_AI_REPLY, ["start", "room", "activity"]);
+    assert.deepEqual(room.query(PENDING_REPLIES).values("room", "ai"), [["ping"]]);
+    room.run(FINISH_AI_REPLY, ["finish", "room", "activity"]);
+    assert.deepEqual(room.query(PENDING_REPLIES).values("room", "ai"), []);
+    assert.deepEqual(room.query("SELECT ai_started_at, ai_finished_at FROM boosts WHERE id = 'activity'").values(), [["start", "finish"]]);
+  }
+  room.close();
   console.log(upgrade ? "Upgrade and indexes OK" : "Fresh schema and indexes OK");
 }

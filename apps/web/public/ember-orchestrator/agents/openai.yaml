@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ember Orchestrator"
+  short_description: "Pair an Ember AI and route its messages through T3"
+  default_prompt: "Use $ember-orchestrator to guide me through setting up my personal Ember AI in T3 Code."

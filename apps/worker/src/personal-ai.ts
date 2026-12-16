@@ -1,5 +1,4 @@
 import { MAX_USER_NAME_LENGTH, type Message } from "@ember/protocol";
-import { MENTION_CONTENT_TYPE, mentionSgid } from "@ember/richtext";
 import { credentialsOf } from "./auth";
 import { storeAvatar } from "./avatars";
 import { jsonBodyOf } from "./bodies";
@@ -14,6 +13,8 @@ import { workspace } from "./workspace";
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const fail = (error: string, status = 400) => json({ error }, status);
 
+const validName = (name: unknown): name is string => typeof name === "string" && !!name.trim() && name.length <= MAX_USER_NAME_LENGTH && !/[\r\n]/.test(name);
+
 export async function manageAi(request: Request, env: Env, path: string) {
   const credentials = await credentialsOf(request, env);
   if (!credentials) return fail("Sign in first", 401);
@@ -24,16 +25,7 @@ export async function manageAi(request: Request, env: Env, path: string) {
   if (action === "" && method === "GET") change = "view";
   else if (action === "" && method === "PATCH") {
     const data = await jsonBodyOf(request);
-    if (
-      !data ||
-      typeof data !== "object" ||
-      !("name" in data) ||
-      typeof data.name !== "string" ||
-      !data.name.trim() ||
-      data.name.length > MAX_USER_NAME_LENGTH ||
-      /[\r\n]/.test(data.name)
-    )
-      return fail("Choose a valid display name.");
+    if (!data || typeof data !== "object" || !("name" in data) || !validName(data.name)) return fail("Choose a valid display name.");
     change = { name: data.name.trim() };
   } else if (action === "/avatar" && method === "PUT") {
     if (!env.FILES || !(await ws.authenticate(credentials))) return fail("Upload unavailable", 403);
@@ -52,8 +44,13 @@ export async function manageAi(request: Request, env: Env, path: string) {
   return result ? json(result) : fail("A member account is required.", 403);
 }
 
-const messageOf = ({ id, creator, createdAt, plainText, parentId, deleted, attachment }: Message) =>
-  deleted ? { id, deleted } : { id, creator, createdAt, text: plainText, parentId, file: attachment?.name };
+function messageOf({ id, aiActivity, creator, createdAt, plainText, parentId, deleted, attachment }: Message, ownerId: string, botId: string) {
+  if (deleted) return { id, deleted };
+  const sender = creator.id === ownerId ? "owner" : creator.id === botId ? "self" : "other";
+  const activity = aiActivity?.find((entry) => entry.bot.id === botId);
+  const status = !activity ? undefined : activity.finishedAt ? "done" : activity.startedAt ? "working" : "delivering";
+  return { id, status, creator, sender, createdAt, text: plainText, parentId, file: attachment?.name };
+}
 
 export async function agentApi(request: Request, env: Env, path: string) {
   const token = /^Bearer ([a-zA-Z0-9_.]+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
@@ -88,7 +85,13 @@ export async function agentApi(request: Request, env: Env, path: string) {
         return fail("The webhook host must resolve to a public address.");
       }
     }
-    const linked = await ws.connectAi(token, hook.href);
+    const ownerId = field("ownerId");
+    const handle = field("handle");
+    const name = field("name");
+    if (data && typeof data === "object" && "name" in data && !validName(data.name)) return fail("Choose a valid display name.");
+    const setup = ownerId || handle || name ? { ownerId, handle, name: name || undefined } : undefined;
+    const linked = await ws.connectAi(token, hook.href, setup);
+    if (linked === "reserved") return fail("That name is reserved. Choose a different display name.");
     return linked ? json(linked) : fail("Invalid or expired pairing code or token.", 401);
   }
   if (path === "/ai/v1/rooms" && request.method === "GET") {
@@ -111,22 +114,22 @@ export async function agentApi(request: Request, env: Env, path: string) {
   const roomId = access.roomId;
   const chat = env.CHAT_ROOM.getByName(roomId);
   if (write) {
-    const mention = access.target
-      ? `<p><action-text-attachment sgid="${mentionSgid(access.target)}" content-type="${MENTION_CONTENT_TYPE}"></action-text-attachment></p>`
-      : "";
+    const source = data && typeof data === "object" && "replyTo" in data ? data.replyTo : undefined;
+    if (source != null && (typeof source !== "string" || !source.trim())) return fail("Invalid replyTo.");
     const result = await chat.createBotMessage(
       roomId,
       { bot: access.bot, ownerId: access.ownerId, authorizedAt: access.authorizedAt },
-      mention + markdownHtml(text),
+      markdownHtml(text),
       [],
       thread || undefined,
+      { source, recipient: access.target },
     );
     if (!result || typeof result === "string") return fail(result || "Unknown thread", 422);
-    return json({ room: roomId, message: messageOf(result) }, 201);
+    return json({ room: roomId, message: messageOf(result, access.ownerId, access.bot.id) }, 201);
   }
   const id = field("id");
   const page = id || thread ? null : await chat.outsidePage(roomId, { before: field("before") || undefined });
-  const messages = id ? [await chat.aiMessage(roomId, id)] : thread ? await chat.botThread(roomId, thread) : page?.messages;
+  const messages = id ? [await chat.aiMessage(roomId, id, download ? undefined : access.bot.id)] : thread ? await chat.botThread(roomId, thread) : page?.messages;
   if (!messages?.every((m): m is Message => !!m)) return fail("Unknown message or thread.", 404);
   const current = await ws.aiAccess(token, roomId);
   if (!current || typeof current === "string") return fail("Access changed.", 403);
@@ -138,5 +141,5 @@ export async function agentApi(request: Request, env: Env, path: string) {
     file.headers.set("Cache-Control", "private, no-store");
     return file;
   }
-  return json({ messages: messages.map(messageOf), older: page?.hasMore ? page.messages[0]?.id : null });
+  return json({ messages: messages.map((message) => messageOf(message, access.ownerId, access.bot.id)), older: page?.hasMore ? page.messages[0]?.id : null });
 }

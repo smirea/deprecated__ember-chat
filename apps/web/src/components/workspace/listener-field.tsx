@@ -40,7 +40,7 @@ export function ListenerField({ listeners, value, unavailable = false, onChange,
   const noteId = useId();
   const picked = (
     <>
-      {value && <UserAvatar user={value} className="size-5 shrink-0" />}
+      {value && <UserAvatar compact user={value} className="size-5 shrink-0" />}
       <span className={cn("min-w-0 flex-1 truncate", !value && "text-muted-foreground")}>{value?.name ?? "Nobody"}</span>
     </>
   );
@@ -70,7 +70,7 @@ export function ListenerField({ listeners, value, unavailable = false, onChange,
               </DropdownMenuRadioItem>
               {listeners.map((listener) => (
                 <DropdownMenuRadioItem key={listener.id} value={listener.id} className="min-h-9 gap-2.5 text-sm touch:min-h-11">
-                  <UserAvatar user={listener} className="size-5 shrink-0" />
+                  <UserAvatar compact user={listener} className="size-5 shrink-0" />
                   <span className="min-w-0 truncate">{listener.name}</span>
                 </DropdownMenuRadioItem>
               ))}

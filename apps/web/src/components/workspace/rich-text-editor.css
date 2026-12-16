@@ -615,3 +615,18 @@ action-text-attachment[content-type~="application/vnd.actiontext.opengraph-embed
     outline: none;
   }
 }
+
+.mention.mention--ai {
+  padding-inline-start: calc(var(--avatar-size) + 1em + 0.7ch) !important;
+
+  &::before {
+    position: absolute;
+    inset-inline-start: calc(var(--avatar-size) + 0.35ch);
+  }
+}
+
+.autocomplete__item--ai .avatar {
+  order: -1;
+  margin-inline-end: -0.6ch;
+  flex-shrink: 0;
+}

@@ -4,7 +4,6 @@ import { PageLink } from "@/components/page-link";
 import { PeopleContext, type People } from "@/hooks/use-directory";
 import { usePersonCard } from "@/hooks/use-person-card";
 import { personPath } from "@/hooks/use-route";
-import { roomIconUrl } from "@/components/icons/room-icon";
 import { cn } from "@/lib/utils";
 import { isAgent } from "./agent-badge";
 
@@ -28,8 +27,8 @@ function drawn({ id, name }: User): string {
 }
 
 /** The address of someone's avatar: the image the people directory gives, or their initials until it lists them. */
-function avatarPerson(people: People, listed: DirectoryUser | undefined) {
-  return listed?.aiOwner && listed.inheritsAvatar ? people.get(listed.aiOwner) ?? listed : listed;
+function avatarPerson(people: People, listed: Props["user"] | undefined) {
+  return listed?.aiOwner && listed.inheritsAvatar ? (people.get(listed.aiOwner) ?? listed) : listed;
 }
 
 export const avatarUrlOf = (people: People, user: User) => avatarPerson(people, people.get(user.id))?.avatarUrl ?? drawn(user);
@@ -46,7 +45,7 @@ export const isBot = (user: User, listed: DirectoryUser | undefined) => listed?.
 
 interface Props {
   /** Someone, with their avatar's address where it's known, as the directory lists it. */
-  user: User & Partial<Pick<DirectoryUser, "avatarUrl" | "avatarInvertDark">>;
+  user: User & Partial<Pick<DirectoryUser, "avatarUrl" | "avatarInvertDark" | "aiOwner" | "inheritsAvatar">>;
   className?: string;
   /** Whether a person's avatar is a square with rounded corners, as messages show people. A bot's is a circle all the same. */
   square?: boolean;
@@ -54,12 +53,24 @@ interface Props {
   lazy?: boolean;
   /** What screen readers call the image, where it says something, as a boost's does. */
   label?: string;
+  compact?: boolean;
 }
 
-export function BotMark({ top = false }: { top?: boolean }) {
-  return <span role="img" aria-label="AI" className={cn("pointer-events-none absolute grid min-h-3 min-w-3 place-items-center rounded-full bg-primary text-primary-foreground ring-1 ring-background", top ? "-top-0.5 -start-0.5 size-6" : "-end-[4%] -bottom-[4%] size-[50%]")}>
-    <span className="size-[80%] bg-current mask-contain mask-center mask-no-repeat" style={{ maskImage: `url(${roomIconUrl("bot")})` }} />
-  </span>;
+export function BotMark({ top = false, compact = false }: { top?: boolean; compact?: boolean }) {
+  return (
+    <span
+      role="img"
+      aria-label="AI"
+      className={cn(
+        "ai-mark pointer-events-none absolute",
+        compact
+          ? "start-full top-1/2 ms-[3px] size-[1em] min-h-3.5 min-w-3.5 -translate-y-1/2"
+          : top
+            ? "-top-0.5 -start-0.5 size-6"
+            : "-end-[6%] -bottom-[6%] size-[52%] min-h-3 min-w-3",
+      )}
+    />
+  );
 }
 
 /**
@@ -71,10 +82,11 @@ export function BotMark({ top = false }: { top?: boolean }) {
  * show people as squares with 6px corners, and the rail and presence as circles; a bot, @ember among
  * them, is a circle everywhere.
  */
-export function UserAvatar({ user, className, square = false, lazy = false, label }: Props) {
+export function UserAvatar({ user, className, square = false, lazy = false, label, compact }: Props) {
   const people = useContext(PeopleContext);
   const listed = people.get(user.id);
-  const picture = avatarPerson(people, listed);
+  const personal = (listed ?? user).aiOwner;
+  const picture = avatarPerson(people, listed ?? user);
   const served = picture?.avatarUrl ?? user.avatarUrl;
   const [failed, setFailed] = useState<string | null>(null);
   // Whether a picture has loaded: a browser goes on showing it while the next address it's given loads.
@@ -95,17 +107,20 @@ export function UserAvatar({ user, className, square = false, lazy = false, labe
         "inline-block size-9 shrink-0 select-none bg-cover object-cover",
         square ? "rounded-[6px]" : "rounded-full",
         invertDark && "dark:invert",
-        listed?.aiOwner ? "size-full" : className,
+        personal ? "size-full" : className,
         // Last, so a bot's stays a circle whatever corners the place gives people's.
         isBot(user, listed) && "rounded-full",
       )}
       style={loaded ? undefined : { backgroundImage: `url("${placeholder}")` }}
     />
   );
-  if (!listed?.aiOwner) return image;
-  return <span className={cn("relative inline-block size-9 shrink-0 rounded-full ring-1 ring-primary", className)}>
-    {image}<BotMark />
-  </span>;
+  if (!personal) return image;
+  return (
+    <span className={cn("relative inline-block size-9 shrink-0", className, "ai-face rounded-full", compact && "me-[calc(max(1em,0.875rem)+3px)]")}>
+      {image}
+      <BotMark compact={compact} />
+    </span>
+  );
 }
 
 /** Someone's name, then their bio after a dash where they've written one. */
@@ -137,7 +152,7 @@ interface LinkProps extends Props {
  * would cover it. It's Campfire's `.btn.avatar` (buttons.css): no border or padding, the avatar's
  * corners, a bot's round, white behind the image, which fills it, and darker under a mouse.
  */
-export function AvatarLink({ user, className, square = false, lazy, label, reach = "finger", card = false }: LinkProps) {
+export function AvatarLink({ user, className, square = false, lazy, label, reach = "finger", card = false, compact }: LinkProps) {
   const listed = useContext(PeopleContext).get(user.id);
   const opensCard = usePersonCard(card ? user : undefined);
   const title = userTitle(listed ?? user);
@@ -155,7 +170,7 @@ export function AvatarLink({ user, className, square = false, lazy, label, reach
         isBot(user, listed) && "rounded-full",
       )}
     >
-      <UserAvatar user={user} square={square} lazy={lazy} label={label} className="size-full" />
+      <UserAvatar user={user} compact={compact} square={square} lazy={lazy} label={label} className="size-full" />
     </PageLink>
   );
 }

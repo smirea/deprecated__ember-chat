@@ -93,13 +93,15 @@ function nodeOf(node: DisplayNode, mentions: User[], trailing?: ReactNode, inLin
  * card, as a tap there follows the link.
  */
 function Mention({ userId, mentions, inLink }: { userId: UserId; mentions: User[]; inLink: boolean }) {
-  const person = mentionedPerson(useContext(PeopleContext), mentions, userId);
+  const people = useContext(PeopleContext);
+  const person = mentionedPerson(people, mentions, userId);
+  const ai = people.get(userId)?.aiOwner;
   const opensCard = usePersonCard(inLink ? undefined : person);
   if (!person) return UNKNOWN_PERSON;
   const avatar = "absolute inset-y-0 start-[0.1ch] size-[1.1em] font-medium";
   return (
-    <span {...opensCard} className="relative inline-flex items-center ps-[calc(1.1em+1ch/3)] leading-[1.1em] font-semibold">
-      {inLink ? <UserAvatar user={person} className={avatar} /> : <AvatarLink user={person} reach="none" card className={avatar} />}
+    <span {...opensCard} className={`relative inline-flex items-center leading-[1.1em] font-semibold ${ai ? "ps-[calc(2.1em+0.7ch)]" : "ps-[calc(1.1em+1ch/3)]"}`}>
+      {inLink ? <UserAvatar compact user={person} className={avatar} /> : <AvatarLink compact user={person} reach="none" card className={avatar} />}
       {person.name}
     </span>
   );

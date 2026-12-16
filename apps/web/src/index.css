@@ -896,3 +896,37 @@
     }
   }
 }
+
+.ai-face,
+:is(.mention--ai, .autocomplete__item--ai) .avatar {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+
+.ai-mark {
+  display: grid;
+  place-items: center;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--background);
+}
+
+.ai-mark::after,
+:is(.mention--ai, .autocomplete__item--ai)::before {
+  content: "";
+  background: currentColor;
+  forced-color-adjust: none;
+  mask: url("/lucide/icons/bot.svg") center / contain no-repeat;
+}
+
+.ai-mark::after {
+  width: 82%;
+  height: 82%;
+}
+
+:is(.mention--ai, .autocomplete__item--ai)::before {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+}

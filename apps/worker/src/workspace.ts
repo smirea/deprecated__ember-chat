@@ -6189,7 +6189,7 @@ export class Workspace extends DurableObject<Env> {
       if (claim) await this.db.run("UPDATE personal_ai SET claim = ?, expires = ? WHERE owner_id = ?", await tokenDigest(claim, this.env.SESSION_SECRET), Date.now() + 900_000, user.id);
       const picture = ai.custom_avatar ? await this.store.person(ai.id) : await this.store.person(user.id);
       return {
-        id: ai.id, handle, name, active: !!ai.connected_at && ai.status === 0,
+        id: ai.id, handle, name, ownerId: ai.owner_id, active: !!ai.connected_at && ai.status === 0,
         customAvatar: !!ai.custom_avatar, avatarUrl: picture ? (await this.directoryUser(picture)).avatarUrl : null,
         ...(claim && { claim }), ...(change === "token" && { token: await aiToken(this.env.SESSION_SECRET, ai) }),
       };
@@ -6208,20 +6208,23 @@ export class Workspace extends DurableObject<Env> {
     return !!(await this.pairingAccount(key));
   }
 
-  async connectAi(key: string, webhook: string) {
+  async connectAi(key: string, webhook: string, setup?: { ownerId: string; handle: string; name?: string }) {
     return this.oneAtATime(async () => {
       const secret = this.env.SESSION_SECRET;
       const ai = await this.pairingAccount(key);
       if (!ai || (ai.status !== null && ai.status > 1)) return null;
       const handle = await reserveHandle(this.db, ai);
+      if (setup && (setup.ownerId !== ai.owner_id || setup.handle !== handle)) return null;
+      const name = setup?.name ?? ai.name ?? handle;
+      if (setup?.name && (await this.hasBlockedWord(name) || await this.takesAgentsName(ai.id, name))) return "reserved" as const;
       const now = new Date().toISOString();
       await this.db.batch([
-        aiIdentity(ai, handle, ai.name ?? handle, now, true),
+        aiIdentity(ai, handle, name, now, true),
         statement(SAVE_WEBHOOK, ai.id, webhook, now),
         statement("UPDATE personal_ai SET connected_at = ?, claim = NULL, expires = NULL WHERE owner_id = ?", now, ai.owner_id),
       ]);
       await this.publishPerson(ai.id);
-      return { id: ai.id, handle, ownerId: ai.owner_id, token: await aiToken(secret, ai) };
+      return { id: ai.id, handle, name, ownerId: ai.owner_id, token: await aiToken(secret, ai) };
     });
   }
 

@@ -683,7 +683,7 @@ function OptionContent({ option, search, names, me }: { option: Option; search: 
     case "person":
       return (
         <>
-          <UserAvatar user={option.person} className="size-5 shrink-0" />
+          <UserAvatar compact user={option.person} className="size-5 shrink-0" />
           <span className="truncate">{option.person.id === me.id ? `Me (${me.name})` : option.person.name}</span>
         </>
       );

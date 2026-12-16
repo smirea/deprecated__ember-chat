@@ -21,7 +21,7 @@ interface Place extends Visit {
 /** A room's icon, or for a DM, the face of someone else in it, as the sidebar's rows show them. */
 function ConversationMark({ room, me }: { room: Room; me: Me }) {
   if (room.kind !== "direct") return <RoomMark room={room} size={18} />;
-  return <UserAvatar user={membersShown(room, me.id)[0]!} className="size-[18px]" />;
+  return <UserAvatar compact user={membersShown(room, me.id)[0]!} className="size-[18px]" />;
 }
 
 /**
@@ -43,7 +43,7 @@ function placeOf(visit: Visit, me: Me, rooms: readonly Room[], people: People, n
     }
     case "person": {
       const person = people.get(route.userId);
-      return person ? { ...visit, label: person.name, mark: <UserAvatar user={person} className="size-[18px]" /> } : null;
+      return person ? { ...visit, label: person.name, mark: <UserAvatar compact user={person} className="size-[18px]" /> } : null;
     }
     case "search":
       return { ...visit, label: `“${searchLabel(searchOfQuery(new URLSearchParams(query)).search, names)}”`, mark: <SearchIcon className="size-[18px]" /> };
@@ -65,7 +65,7 @@ function PlaceItems({ places }: { places: readonly Place[] }) {
   return places.map(({ address, at, label, mark }) => (
     <DropdownMenuItem key={address} asChild className="min-h-10 gap-2.5 rounded-[7px] px-2 text-[14px] text-foreground focus:bg-hover">
       <PageLink href={address}>
-        <span className="grid w-[18px] shrink-0 place-items-center text-muted-foreground">{mark}</span>
+        <span className="grid min-w-[18px] shrink-0 place-items-center text-muted-foreground">{mark}</span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <time dateTime={new Date(at).toISOString()} className="shrink-0 text-xs text-muted-foreground">
           {visitedLabel(new Date(at), now)}

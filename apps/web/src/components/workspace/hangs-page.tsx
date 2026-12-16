@@ -230,7 +230,7 @@ function RoomTile({ room, meId, live = false }: { room: SidebarRoom; meId: UserI
   return (
     <span aria-hidden className="grid size-9 shrink-0 grid-cols-2 place-content-center gap-0.5">
       {members.slice(0, MAX_TILE_FACES).map((member) => (
-        <UserAvatar key={member.id} user={member} className="size-[17px]" />
+        <UserAvatar compact key={member.id} user={member} className="size-[17px]" />
       ))}
     </span>
   );

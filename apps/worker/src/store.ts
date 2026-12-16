@@ -2,6 +2,7 @@ import {
   PARENT_TEXT_LENGTH,
   parentTextOf,
   THREAD_FACES,
+  type AiActivity,
   type Boost,
   type Card,
   type Message,
@@ -91,6 +92,9 @@ interface ReplierRow extends User {
 }
 
 interface BoostRow {
+  ai_status?: "delivering" | "working" | "done" | null;
+  ai_started_at?: string | null;
+  ai_finished_at?: string | null;
   id: string;
   message_id: string;
   booster_id: string;
@@ -142,6 +146,12 @@ export const MESSAGES_BY_UNTIL = `SELECT id FROM messages WHERE room_id = ? AND 
 
 /** Up to a number of someone's boosts in a room, in no particular order, read by booster (migrations/0069_boosts_by_booster.sql). */
 export const BOOSTS_BY = `SELECT * FROM boosts WHERE room_id = ? AND booster_id = ? LIMIT ?`;
+
+export const DELIVER_TO_AI = `INSERT INTO boosts (id, room_id, message_id, booster_id, booster_name, content, created_at, ai_status)
+  VALUES (?, ?, ?, ?, ?, '', ?, 'delivering')`;
+export const PENDING_REPLIES = `SELECT message_id FROM boosts WHERE room_id = ? AND booster_id = ? AND ai_status = 'working' LIMIT 2`;
+export const START_AI_REPLY = `UPDATE boosts SET ai_status = 'working', ai_started_at = ? WHERE room_id = ? AND id = ?`;
+export const FINISH_AI_REPLY = `UPDATE boosts SET ai_status = 'done', ai_finished_at = ? WHERE room_id = ? AND id = ?`;
 
 /**
  * Numbers the changes to the messages of room ?1 whose boosts go, from ?3: a JSON array ?2 names the
@@ -264,6 +274,20 @@ function threadOf(row: MessageRow): ThreadSummary | undefined {
 
 function toMessage(row: MessageRow): Message {
   const thread = threadOf(row);
+  const boosts: Boost[] = [];
+  const aiActivity: AiActivity[] = [];
+  for (const item of JSON.parse(row.boosts) as BoostRow[]) {
+    const boost = toBoost(item);
+    if (!item.ai_status) boosts.push(boost);
+    else aiActivity.push({
+      id: boost.id,
+      messageId: boost.messageId,
+      bot: boost.booster,
+      deliveringAt: boost.createdAt,
+      ...(item.ai_started_at && { startedAt: item.ai_started_at }),
+      ...(item.ai_finished_at && { finishedAt: item.ai_finished_at }),
+    });
+  }
   return {
     id: row.id,
     clientMessageId: row.client_message_id,
@@ -277,7 +301,8 @@ function toMessage(row: MessageRow): Message {
     updatedAt: row.updated_at,
     editedAt: row.edited_at,
     // json_group_array doesn't promise an order, so sort here rather than in the subquery.
-    boosts: (JSON.parse(row.boosts) as BoostRow[]).map(toBoost).sort(byId),
+    boosts: boosts.sort(byId),
+    ...(aiActivity.length && { aiActivity: aiActivity.sort(byId) }),
     ...(row.cards !== null && { cards: JSON.parse(row.cards) as Card[] }),
     // A row the search index kept from before threads has none of their columns.
     ...(row.parent_id != null && { parentId: row.parent_id, alsoSent: row.in_room === 1, parentText: row.parent_text ?? "" }),
@@ -325,7 +350,8 @@ export interface PostedFile {
  */
 const SELECT_MESSAGES = `SELECT messages.*, (
     SELECT json_group_array(json_object('id', boosts.id, 'message_id', boosts.message_id, 'booster_id', boosts.booster_id,
-      'booster_name', boosts.booster_name, 'content', boosts.content, 'created_at', boosts.created_at))
+      'booster_name', boosts.booster_name, 'content', boosts.content, 'created_at', boosts.created_at,
+      'ai_status', boosts.ai_status, 'ai_started_at', boosts.ai_started_at, 'ai_finished_at', boosts.ai_finished_at))
     FROM boosts WHERE boosts.message_id = messages.id
   ) AS boosts, CASE WHEN messages.parent_id IS NULL THEN (
     SELECT json_object('count', count(*), 'latest_at', (
@@ -347,6 +373,7 @@ const SELECT_MESSAGES = `SELECT messages.*, (
 // index through `? IS NULL OR id < ?`, so a single statement walked the room from its newest message
 // down to the cursor. Each reads only the messages the timeline shows, through their own index, so the
 // replies sent only to threads are never read.
+export const MESSAGE_BY_ID = `${SELECT_MESSAGES} WHERE room_id = ? AND id = ?`;
 export const NEWEST_MESSAGES = `${SELECT_MESSAGES} WHERE room_id = ? AND in_room = 1 ORDER BY id DESC LIMIT ?`;
 export const MESSAGES_BEFORE = `${SELECT_MESSAGES} WHERE room_id = ? AND in_room = 1 AND id < ? ORDER BY id DESC LIMIT ?`;
 export const MESSAGES_AFTER = `${SELECT_MESSAGES} WHERE room_id = ? AND in_room = 1 AND id > ? ORDER BY id LIMIT ?`;
@@ -687,7 +714,7 @@ export class MessageStore {
   }
 
   async find(id: string): Promise<Message | null> {
-    const [row] = await this.db.all<MessageRow>(`${SELECT_MESSAGES} WHERE room_id = ? AND id = ?`, this.roomId, id);
+    const [row] = await this.db.all<MessageRow>(MESSAGE_BY_ID, this.roomId, id);
     return row ? (await this.messagesOf([row]))[0]! : null;
   }
 
@@ -719,7 +746,10 @@ export class MessageStore {
     kind: "message" | "reply" = "message",
     posted?: PostedFile,
     inThread?: InThread,
-  ): Promise<{ message: Message; seq: number; parent: Changed | null }> {
+    finished?: AiActivity,
+  ): Promise<{ message: Message; seq: number; parent: Changed | null; completed: Changed | null }> {
+    const separate = finished && finished.messageId !== inThread?.parent.id;
+    const next = inThread ? 2 : 1;
     const inRoom = !inThread || inThread.alsoSend;
     const seq = await this.change(
       (seq) => [
@@ -747,14 +777,17 @@ export class MessageStore {
         logIndexing(this.roomId, id),
         ...(posted ? [posted.finished(id)] : []),
         ...(inThread ? [this.numbered(inThread.parent.id, seq + 1), logIndexing(this.roomId, inThread.parent.id)] : []),
+        ...(finished ? [statement(FINISH_AI_REPLY, now, this.roomId, finished.id)] : []),
+        ...(separate ? [this.numbered(finished.messageId, seq + next), logIndexing(this.roomId, finished.messageId)] : []),
         ...(inThread?.parent.huddle ? [logHangsOver(this.roomId, JSON.stringify([inThread.parent.id]))] : []),
       ],
-      inThread ? 2 : 1,
+      next + (separate ? 1 : 0),
     );
     // The room is the only writer of its messages, so the parent is as this left it.
     const parent = inThread ? { message: (await this.find(inThread.parent.id))!, seq: seq + 1 } : null;
     return {
       parent,
+      completed: separate ? { message: (await this.find(finished.messageId))!, seq: seq + next } : null,
       message: {
         id,
         clientMessageId,
@@ -1096,7 +1129,23 @@ export class MessageStore {
 
   async findBoost(id: string): Promise<Boost | null> {
     const [row] = await this.db.all<BoostRow>(`SELECT * FROM boosts WHERE room_id = ? AND id = ?`, this.roomId, id);
-    return row ? toBoost(row) : null;
+    return row && !row.ai_status ? toBoost(row) : null;
+  }
+
+  async trackAi(activity: AiActivity, step: "deliver" | "start" | "cancel"): Promise<number> {
+    const { id, messageId, bot, deliveringAt, startedAt } = activity;
+    const write = step === "deliver"
+      ? statement(DELIVER_TO_AI, id, this.roomId, messageId, bot.id, bot.name, deliveringAt)
+      : step === "start"
+        ? statement(START_AI_REPLY, startedAt!, this.roomId, id)
+        : statement(`DELETE FROM boosts WHERE room_id = ? AND id = ?`, this.roomId, id);
+    return this.change((seq) => [write, this.numbered(messageId, seq), logIndexing(this.roomId, messageId)]);
+  }
+
+  // Older clients send without a source ID. Never guess between concurrent pings.
+  async onlyPendingReply(botId: UserId) {
+    const rows = await this.db.all<{ message_id: string }>(PENDING_REPLIES, this.roomId, botId);
+    return rows.length === 1 ? rows[0]!.message_id : undefined;
   }
 
   async removeBoost(boost: Boost): Promise<number> {
