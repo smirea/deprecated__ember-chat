@@ -15,6 +15,7 @@ export const PersonalAiEnabled = createContext(false);
 function setupPrompt({ handle, name, ownerId, ownerHandle }: PersonalAi, claim: string) {
   const origin = location.origin;
   return `Set up @${handle} in this T3 Code thread. Import ${origin}/ember-orchestrator/SKILL.md and follow its four setup questions using native single-select inputs with free text. Switch this thread’s model last, only if requested.
+For each new Ember conversation, reuse a suitable T3 thread or create a persistent top-level one in chat.stf.lol with completion notifications off. Hand it the conversation and step away. Its worker should reply directly as my bot within the scope I choose.
 Current bot name: ${JSON.stringify(name)}
 Owner: @${ownerHandle} (ID ${ownerId})
 Pairing code (15 min): ${claim}`;

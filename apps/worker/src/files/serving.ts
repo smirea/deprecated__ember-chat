@@ -11,6 +11,7 @@ import { objectKey, previewKey } from "./blobs";
 import { forcedDisposition, typeForServing } from "./content-types";
 import { contentDisposition, sanitizedFilename } from "./filename";
 import { BINARY } from "./marcel";
+import { visualDocument } from "./visual";
 import { byteRanges, type ByteRange } from "./ranges";
 
 // Serving a room's files from R2 at the addresses addresses.ts makes, to people signed in who are in the
@@ -87,6 +88,13 @@ export async function serveFile(request: Request, env: Env, address: FileAddress
   const inRoom = await workspace(env).isInRoom(credentials, address.roomId);
   if (inRoom === null) return signInFirst(request);
   if (!inRoom) return notFound();
+  // Only a visual published by a personal AI can execute. Ordinary HTML uploads remain downloads.
+  if (urlOf(request).searchParams.has("render")) {
+    if (request.method !== "GET" || address.preview || request.headers.get("Sec-Fetch-Dest") !== "iframe") return notFound();
+    const object = await env.FILES?.get(objectKey(address.key));
+    if (object?.customMetadata?.emberVisual !== "1") return notFound();
+    return visualDocument(new TextDecoder().decode(await object.arrayBuffer()));
+  }
   const served = await servedFile(request, env, address);
   served.headers.append("Vary", "Cookie");
   return served;

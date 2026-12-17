@@ -19,12 +19,14 @@ import { BotCards } from "./bot-card";
 import { HangShown, HangSummary, HangTile, HangTitle, isLive } from "./hang-message";
 import { MessageActionsMenu, type MessageActionsHandle } from "./message-actions-menu";
 import { MessageBody, shownBody } from "./message-body";
+import { HtmlVisual } from "./html-visual";
 import { MessageBoosts } from "./message-boosts";
 import { FixedMessageEditor, MessageEditor, type MessageEditorHandle } from "./message-editor";
 import { UploadCard } from "./upload-card";
 import { AvatarLink, UserAvatar } from "./user-avatar";
 
 export interface MessageActions {
+  replyToVisual?: (root: string, text: string) => boolean;
   /** Returns whether the reaction was sent. */
   boost: (messageId: string, content: string) => boolean;
   /** Returns whether the deletion was sent. */
@@ -479,6 +481,15 @@ export const MessageItem = memo(function MessageItem({ message, me, threaded: fo
             <HangSummary hang={message.huddle} roomId={message.roomId} meId={me.id} />
           ) : message.joined ? (
             <JoinedRoom roomName={thread?.roomName ?? roomName} className="touch:pr-8" />
+          ) : message.attachment?.visual ? (
+            <div className={threaded ? "col-start-1 row-start-1 min-w-0" : "min-w-0 touch:pr-8"}>
+              {message.plainText !== message.attachment.visual.title && (
+                <MessageBody nodes={shown} mentions={message.mentions} />
+              )}
+              <HtmlVisual key={message.attachment.id} file={message.attachment}
+                onReply={actions?.replyToVisual && ((text) => actions.replyToVisual!(message.parentId ?? message.id, text))} />
+              {threaded && edited}
+            </div>
           ) : message.attachment ? (
             <div dir="auto" className={threaded ? "col-start-1 row-start-1" : "touch:pr-8"}>
               <Attachment file={message.attachment} />

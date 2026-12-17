@@ -16,6 +16,7 @@ const dir = join(homedir(), ".config", "ember-ai", encodeURIComponent(site));
 const identity = Bun.file(join(dir, handle + ".json"));
 const helper = join(import.meta.dir, "ember-ai.mjs");
 const skill = join(import.meta.dir, "SKILL.md");
+const worker = join(import.meta.dir, "WORKER.md");
 const name = "ember-" + createHash("sha256").update(site + "/" + handle).digest("hex").slice(0, 20);
 
 function save(file, text) {
@@ -78,7 +79,7 @@ T3.workflow("${name}", {
 async function install(orchestrator) {
   const refresh = command === "upgrade" && !orchestrator;
   if (!refresh && !await available(orchestrator)) throw Error("Use an open orchestrator thread without a pending question");
-  for (const file of [helper, skill]) if (!await Bun.file(file).exists()) throw Error("Missing " + file);
+  for (const file of [helper, skill, worker]) if (!await Bun.file(file).exists()) throw Error("Missing " + file);
   const hooks = await cli("workflow", "hooks");
   if (refresh && !hooks.some(hook => hook.workflow === name && hook.name === "message"))
     throw Error("No installed workflow. Use upgrade THREAD to connect this AI.");
@@ -110,6 +111,26 @@ async function optional(path) {
   return await file.exists() ? file.json() : null;
 }
 
+async function messageBody(args) {
+  const options = {};
+  while (args.length) {
+    const flag = args.shift();
+    if (flag === "--room") options.inRoom = true;
+    else if (["--html", "--title", "--height"].includes(flag) && args[0]) options[flag.slice(2)] = args.shift();
+    else throw Error("Expected [--room] [--html FILE --title TITLE --height PX]");
+  }
+  if (options.html) {
+    const page = Bun.file(options.html);
+    if (page.size > 524288) throw Error("HTML exceeds 512 KiB");
+    options.html = (await page.text()).trim();
+    if (!options.html) throw Error("Empty HTML document");
+    if (options.height) options.height = Number(options.height);
+  } else if (options.title || options.height) throw Error("Use --html FILE with --title or --height");
+  const text = process.stdin.isTTY ? "" : (await Bun.stdin.text()).trim();
+  if (!options.html && !text) throw Error("Provide Markdown on stdin or --html FILE");
+  return { ...options, text };
+}
+
 async function route() {
   if (command === "pair" || command === "upgrade") {
     const config = command === "pair" ? JSON.parse(await Bun.stdin.text()) : await identity.json();
@@ -135,6 +156,14 @@ async function route() {
     if (!response.ok) throw Error((await response.json().catch(() => null))?.error ?? "Ember returned HTTP " + response.status);
     return response.json();
   }
+  if (command === "publish" || command === "update") {
+    if (!room || (command === "update" && !id)) throw Error("Use publish ROOM [ROOT] or update ROOM MESSAGE");
+    const destination = command === "update" ? { replace: id } : { thread: id?.startsWith("--") ? undefined : id };
+    const body = await messageBody(process.argv.slice(destination.replace || destination.thread ? 7 : 6));
+    if (!body.html || body.inRoom || (destination.replace && body.text)) throw Error("Supply --html FILE. Updates preserve the original caption.");
+    const { message } = await api("messages", { ...body, ...destination, room, replyTo: null });
+    return { messageId: message.id };
+  }
   if (["pickup", "reply", "seen"].includes(command)) {
     const file = batchFile(room);
     const batch = await Bun.file(file).json();
@@ -159,17 +188,18 @@ async function route() {
     }
     if (!batch.pickedUp) throw Error("Pick up this delivery before finishing it");
     const body = { room: channel, ids };
+    let messageId;
     if (command === "reply") {
-      const text = (await Bun.stdin.text()).trim();
-      if (!text || (id && id !== "--room")) throw Error("Use reply RUN [--room] with Markdown on stdin");
-      await api("messages", { ...body, text, inRoom: id === "--room", replyTo: through });
+      const content = await messageBody(process.argv.slice(6));
+      const { message } = await api("messages", { ...body, ...content, replyTo: through });
+      messageId = message.id;
     } else await api("seen", body);
     const cursor = cursorFile(channel, root);
     const previous = await optional(cursor);
     if (previous?.generation !== generation || previous.thread !== thread || previous.lastProcessedMessageId < through)
       save(cursor, JSON.stringify({ thread, generation, lastProcessedMessageId: through }));
     rmSync(file, { force: true });
-    return { handled: ids };
+    return { handled: ids, messageId };
   }
   if (command === "list") {
     mkdirSync(routes, { recursive: true, mode: 0o700 });
@@ -235,8 +265,15 @@ async function route() {
   if (id > ids.at(-1)) await enqueue("continue:" + room + ":" + id + ":" + ids.at(-1));
   const file = batchFile(runId);
   save(file, JSON.stringify({ ...binding, generation, ids, last }));
-  const role = dispatch ? "Orchestrator: assign this batch or handle it." : "Assigned worker: handle this batch directly.";
-  const prompt = `Ember @${handle} at ${site}. ${role} Follow ${skill}. Run bun ${JSON.stringify(helper)} ${site} ${handle} brief and bun ${JSON.stringify(import.meta.path)} ${site} ${handle} pickup ${runId}. Finish with the router's reply ${runId} or seen ${runId}. Room ${room}, root ${root}, latest input ${ids.at(-1)}.`;
+  const routerCommand = `bun ${JSON.stringify(import.meta.path)} ${site} ${handle}`;
+  const helperCommand = `bun ${JSON.stringify(helper)} ${site} ${handle}`;
+  const role = dispatch
+    ? `Route only. Follow ${skill}. Assign with ${routerCommand} forward ${room} ${ids.at(-1)} THREAD and end immediately. Never answer the user or follow the worker.`
+    : `You own this messenger conversation. Read all relevant context first, then reply briefly in Ember yourself. No dispatcher reports. Follow ${worker} for chat and HTML. Finish with ${routerCommand} reply ${runId} [--html FILE] or seen ${runId}.`;
+  const prompt = `Ember @${handle} at ${site}. ${role}
+Room ${room}, root ${root}. Run both:
+${helperCommand} brief
+${routerCommand} pickup ${runId}`;
   const proc = Bun.spawn([t3, "thread", "send", destination, "-", "--wait", "--json"], {
     stdin: new Blob([prompt]), stdout: "pipe", stderr: "pipe", timeout: 7200000,
   });

@@ -4,6 +4,7 @@ import { storeAvatar } from "./avatars";
 import { jsonBodyOf } from "./bodies";
 import { markdownHtml } from "./bots/markdown";
 import type { Env } from "./env";
+import { objectKey } from "./files/blobs";
 import { pictureFormOf } from "./files/pictures";
 import { fileAddressOf, isSignedAddress, servedFile } from "./files/serving";
 import { isLoopback } from "./loopback";
@@ -50,7 +51,7 @@ function messageOf({ id, aiActivity, mentions, creator, createdAt, plainText, pa
   const sender = creator.id === ownerId ? "owner" : creator.id === botId ? "self" : "other";
   const activity = aiActivity?.find((entry) => entry.bot.id === botId);
   const status = !activity ? undefined : activity.failure ? "failed" : activity.finishedAt ? "done" : activity.startedAt ? "working" : "delivering";
-  return { id, status, failure: activity?.failure, creator, sender, mentioned: mentions.some((user) => user.id === botId), createdAt, text: plainText, parentId, file: attachment?.name };
+  return { id, status, failure: activity?.failure, creator, sender, mentioned: mentions.some((user) => user.id === botId), createdAt, text: plainText, parentId, file: attachment?.name, visual: attachment?.visual };
 }
 
 export async function agentApi(request: Request, env: Env, path: string) {
@@ -128,7 +129,14 @@ export async function agentApi(request: Request, env: Env, path: string) {
   const room = field("room");
   const to = field("to").replace(/^@/, "").toLowerCase();
   const thread = field("thread");
-  const text = field("text");
+  const html = field("html");
+  const title = field("title") || "Interactive view";
+  const text = field("text") || (html ? title : "");
+  const replace = field("replace");
+  const height = data && typeof data === "object" && "height" in data ? data.height : 320;
+  if (replace && (!html || !room || ids || thread || field("replyTo"))) return fail("Replace a visual separately from a reply.");
+  if (html && (!write || title.length > 150 || /[\r\n]/.test(title) || typeof height !== "number" ||
+      !Number.isInteger(height) || height < 80 || height > 2000)) return fail("Use a title up to 150 characters and height 80–2000.");
   if ((!room && !to) || (to && (!write || room || thread)) || (write && (!text || text.length > 20000)))
     return fail("Specify a room or recipient and a message of up to 20,000 characters.");
   const access = await ws.aiAccess(token, room, write, to);
@@ -143,14 +151,32 @@ export async function agentApi(request: Request, env: Env, path: string) {
     if (ids && (to || ids.at(-1) !== source)) return fail("Reply to the latest input.");
     const inRoom = !!data && typeof data === "object" && "inRoom" in data && data.inRoom === true;
     if (inRoom && (!source || thread || to)) return fail("Use inRoom with a room and replyTo.");
+    const author = { bot: access.bot, ownerId: access.ownerId, authorizedAt: access.authorizedAt };
+    let visual;
+    if (html) {
+      if (!env.FILES) return fail("File storage unavailable.", 503);
+      const bytes = new TextEncoder().encode(html);
+      if (bytes.length > 512 * 1024) return fail("HTML exceeds 512 KiB.", 413);
+      const filename = "visual.html";
+      const started = await chat.startBotUpload(roomId, author, { filename, declaredType: "text/html" }, replace || undefined);
+      if (typeof started === "string") return fail("Cannot attach visual.", 422);
+      const stored = await env.FILES.put(objectKey(started.key), bytes, {
+        httpMetadata: { contentType: "text/html" },
+        customMetadata: { filename, emberVisual: "1" },
+      });
+      if (!stored) return fail("Could not store visual.", 503);
+      visual = { key: started.key, byteSize: bytes.length, display: { title, height: Number(height) }, replace };
+    }
     const result = await chat.createBotMessage(
       roomId,
-      { bot: access.bot, ownerId: access.ownerId, authorizedAt: access.authorizedAt },
+      author,
       markdownHtml(text),
       [],
       thread || undefined,
-      { source, recipient: access.target, inRoom, ids },
+      { source: visual && source === undefined ? null : source, recipient: access.target, inRoom, ids },
+      visual,
     );
+    if (visual && (!result || typeof result === "string")) await env.FILES!.delete([objectKey(visual.key)]);
     if (!result || typeof result === "string") return fail(result || "Unknown thread", 422);
     return json({ room: roomId, message: messageOf(result, access.ownerId, access.bot.id) }, 201);
   }

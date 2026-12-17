@@ -21,6 +21,7 @@ import {
   THREAD_DELETED,
   TOO_MANY_SCHEDULED,
   type AiActivity,
+  type StoredFile,
   type Boost,
   type Card,
   type CardAction,
@@ -943,11 +944,27 @@ export class ChatRoom extends DurableObject<Env> {
     cards: Card[] = [],
     threadId?: string,
     reply?: { source?: string | null; recipient?: string; inRoom?: boolean; ids?: string[] },
+    visual?: { key: string; byteSize: number; display: NonNullable<StoredFile["visual"]>; replace?: string },
   ): Promise<Message | string | null> {
     return this.serially(async () => {
       const now = new Date().toISOString();
       if (await this.revocationsFor(roomId).refuse(ownerId ? [bot.id, ownerId] : [bot.id], authorizedAt)) return null;
       const store = this.storeFor(roomId);
+      let posted: PostedFile | undefined;
+      if (visual) {
+        const blob = await this.blobsFor(roomId).find(visual.key);
+        if (!ownerId || blob?.uploaderId !== bot.id) return null;
+        posted = this.streamed(roomId, blob, {
+          byteSize: visual.byteSize,
+          identified: { contentType: "text/html", metadata: "{}" },
+        }, now);
+        posted.file.visual = visual.display;
+        if (visual.replace) {
+          const previous = await this.botsOwn(store, bot, visual.replace);
+          if (typeof previous === "string" || !previous.attachment?.visual) return "Unknown visual.";
+          return this.attach(store, previous, posted, now);
+        }
+      }
       let finished: AiActivity[] | undefined;
       if (ownerId && reply) {
         const id = reply.source === undefined ? await store.onlyPendingReply(bot.id) : reply.source;
@@ -972,7 +989,7 @@ export class ChatRoom extends DurableObject<Env> {
       if (inThread === null) return null;
       const body = await this.prepareWithCards(markup, cards);
       if (typeof body === "string") return body;
-      return this.create(store, bot, crypto.randomUUID(), body, now, { inThread, finished });
+      return this.create(store, bot, crypto.randomUUID(), body, now, { inThread, finished, posted });
     });
   }
 

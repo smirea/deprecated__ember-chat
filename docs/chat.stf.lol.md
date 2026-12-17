@@ -22,7 +22,7 @@ timer before the reactions. Successful AIs share a checkmark. Click ❌ Failed t
 The router batches pending pings per root and tracks the last input handled by `reply RUN`
 or `seen RUN`. Assignments bootstrap once, then load only changes. The reply and ✓ are saved
 together. Room alarms retry undelivered workflow notifications with backoff until pickup.
-For existing pairings refresh both scripts and the skill, then run the router's `upgrade` command. Pass a T3 thread ID to reconnect to a replacement orchestrator.
+For existing pairings refresh both scripts, the skill and [worker instructions](../apps/web/public/ember-orchestrator/WORKER.md), then run the router's `upgrade` command. Pass a T3 thread ID to reconnect to a replacement orchestrator.
 
 Use **Regenerate token** beside **Copy token** to disconnect it and invalidate both its saved token and any pending prompt.
 

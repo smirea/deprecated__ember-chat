@@ -16,7 +16,7 @@ import {
   type ServerFrame,
   type User,
 } from "@ember/protocol";
-import { writtenBody } from "@ember/richtext/dom";
+import { bodyFromPlainText, writtenBody } from "@ember/richtext/dom";
 import type { AddPreview } from "@/components/workspace/composer";
 import type { MessageActions } from "@/components/workspace/message-item";
 import { ApiError, fetchMe, roomSocketUrl } from "@/lib/api";
@@ -61,6 +61,14 @@ export function messageActionsOf({ send, listen }: RoomFrames, warn: (message: s
     return sent;
   };
   return {
+    replyToVisual: (parentId, text) => {
+      const body = bodyFromPlainText(text);
+      if (isTooLong(body, text)) {
+        warn(MESSAGE_TOO_LONG);
+        return false;
+      }
+      return sendOrWarn({ type: "message.create", clientMessageId: crypto.randomUUID(), parentId, body });
+    },
     edit: (messageId, body) => {
       if (!isTooLong(body, writtenBody(body).plainText)) return sendOrWarn({ type: "message.update", messageId, body });
       warn(MESSAGE_TOO_LONG);

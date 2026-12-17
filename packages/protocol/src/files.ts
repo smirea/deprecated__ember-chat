@@ -169,6 +169,7 @@ export interface CompleteUpload {
  * Neither address expires.
  */
 export interface StoredFile {
+  visual?: { title: string; height: number };
   id: string;
   name: string;
   contentType: string;
