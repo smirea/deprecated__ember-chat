@@ -56,7 +56,7 @@ async function hookBase() {
 const messageHook = hooks => hooks.find(hook => hook.workflow === name && hook.name === "message");
 
 async function available(threadId) {
-  if (!/^[a-zA-Z0-9][\w-]{0,127}$/.test(threadId ?? "")) throw Error("Expected a T3 thread ID");
+  if (!/^(?:mcp:)?[a-zA-Z0-9][\w-]{0,127}$/.test(threadId ?? "")) throw Error("Expected a T3 thread ID");
   const { thread } = await cli("thread", "show", threadId, "--messages", "0");
   return thread.threadId === threadId && !thread.archived && !thread.settled && thread.pendingRequestCount === 0;
 }

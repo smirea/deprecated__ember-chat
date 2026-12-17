@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -21,20 +21,33 @@ async function install() {
     return [basename(path), source];
   }));
 
-  const folder = join(homedir(), ".agents", "skills", "ember-orchestrator");
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const stage = mkdtempSync(join(folder, ".install-"));
-  try {
-    for (const [name, source] of sources) writeFileSync(join(stage, name), source, { mode: 0o600 });
-    const router = "ember-router.mjs";
-    const check = Bun.spawnSync([process.execPath, join(stage, router), site, handle, "setup", ownerId, "--check"]);
-    if (!check.success) throw Error(check.stderr.toString().trim() || "Could not check T3 setup");
-    const result = JSON.parse(check.stdout.toString());
-    for (const [name] of sources) renameSync(join(stage, name), join(folder, name));
-    console.log(JSON.stringify({ folder, ...result }));
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+  // Skill managers may prune discovery links. Workflows need a stable executable path.
+  const folder = join(homedir(), ".chat.stf.lol", "ember-orchestrator");
+  const skills = join(homedir(), ".agents", "skills");
+  const skill = join(skills, "ember-orchestrator");
+  function publish(destination, preflight = false) {
+    mkdirSync(destination, { recursive: true, mode: 0o700 });
+    const stage = mkdtempSync(join(destination, ".install-"));
+    try {
+      for (const [name, source] of sources) writeFileSync(join(stage, name), source, { mode: 0o600 });
+      let result;
+      if (preflight) {
+        const check = Bun.spawnSync([process.execPath, join(stage, "ember-router.mjs"), site, handle, "setup", ownerId, "--check"]);
+        if (!check.success) throw Error(check.stderr.toString().trim() || "Could not check T3 setup");
+        result = JSON.parse(check.stdout.toString());
+      }
+      for (const [name] of sources) renameSync(join(stage, name), join(destination, name));
+      return result;
+    } finally {
+      rmSync(stage, { recursive: true, force: true });
+    }
   }
+
+  const result = publish(folder, true);
+  mkdirSync(skills, { recursive: true, mode: 0o700 });
+  if (!existsSync(skill)) symlinkSync(folder, skill, "dir");
+  else if (realpathSync(skill) !== realpathSync(folder)) publish(skill);
+  console.log(JSON.stringify({ folder, ...result }));
 }
 
 install().catch(error => {
