@@ -1255,8 +1255,18 @@ export interface PersonAnswer {
   agent?: AgentProfile;
 }
 
+export const FORWARDING_PATH = "/api/users/me/forwarding-addresses";
+export const MAX_FORWARDING_ADDRESSES = 10;
+
+export interface ForwardingAddresses {
+  primaryVerified: boolean;
+  primaryVerificationAddress: string | null;
+  addresses: { emailAddress: string; verificationAddress: string | null; unavailable: boolean }[];
+}
+
 /** You, as your profile shows you. */
 export interface Profile {
+  forwarding?: ForwardingAddresses;
   name: string;
   /** The username you picked, which typing @ finds you by too, or null while you have none. */
   username: string | null;

@@ -11,7 +11,8 @@ Bun.plugin({
 });
 
 const { MIGRATIONS } = await import("../apps/worker/src/migrations");
-const { MAIL_SENDER, MAIL_ROOM, VERIFY_SENDER } = await import("../apps/worker/src/channel-email-access");
+const { MAIL_SENDER, MAIL_ROOM, VERIFY_SENDER, FORWARDING_ADDRESSES, ADD_FORWARDING, REMOVE_FORWARDING, VERIFY_FORWARDING } =
+  await import("../apps/worker/src/channel-email-access");
 const { AVATAR_OWNER, MESSAGE_BOTS, BOT_WEBHOOK, MENTIONABLE_MEMBERS } = await import("../apps/worker/src/workspace-store");
 const { AI_CLAIM, AI_PROVISION, AI_RECORD, AI_ROOM, AI_HANDLE_TAKEN, AI_TARGET } = await import("../apps/worker/src/personal-ai-store");
 const { UNDELIVERED_EVENTS } = await import("../apps/worker/src/room-log");
@@ -31,6 +32,7 @@ for (const upgrade of [false, true]) {
   for (const [name, sql] of Object.entries({
     AI_CLAIM,
     MAIL_SENDER, MAIL_ROOM, VERIFY_SENDER,
+    FORWARDING_ADDRESSES, ADD_FORWARDING, REMOVE_FORWARDING, VERIFY_FORWARDING,
     AI_PROVISION,
     AI_RECORD,
     AI_ROOM,
@@ -42,7 +44,7 @@ for (const upgrade of [false, true]) {
     MENTIONABLE_MEMBERS,
   })) {
     const plan = db.query("EXPLAIN QUERY PLAN " + sql).all() as { detail: string }[];
-    const scans = plan.filter(({ detail }) => /^SCAN (?:webhooks|agents|personal_ai|a|b|u|m|owner|users|memberships|r|rooms)\b/.test(detail));
+    const scans = plan.filter(({ detail }) => /^SCAN (?:webhooks|agents|personal_ai|forwarding_addresses|a|b|u|m|owner|users|memberships|r|rooms)\b/.test(detail));
     assert.deepEqual(scans, [], name + " must use indexed lookups: " + JSON.stringify(scans));
   }
   assert.deepEqual(db.query("PRAGMA foreign_key_check").all(), []);

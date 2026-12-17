@@ -5634,6 +5634,7 @@ export class WorkspaceStore {
       statement(`DELETE FROM own_app_sign_ins WHERE user_id = ?`, userId),
       statement(`DELETE FROM outside_spent_tokens WHERE connection_id IN (SELECT id FROM outside_connections WHERE user_id = ?)`, userId),
       statement(`DELETE FROM outside_connections WHERE user_id = ?`, userId),
+      statement("DELETE FROM forwarding_addresses WHERE user_id = ?", userId),
       statement(DEACTIVATE, `-deactivated-${uuid}@`, now, userId),
     ]);
     return queued!.length > 0;
@@ -5676,6 +5677,7 @@ export class WorkspaceStore {
       statement(`DELETE FROM outside_spent_tokens WHERE connection_id IN (SELECT id FROM outside_connections WHERE user_id = ?)`, userId),
       statement(`DELETE FROM outside_connections WHERE user_id = ?`, userId),
       ...(avatar ? [statement(QUEUE_PICTURE_DELETION, avatar, dueAt)] : []),
+      statement("DELETE FROM forwarding_addresses WHERE user_id = ?", userId),
       statement(DELETE_ACCOUNT, DELETED_PERSON_NAME, now, userId),
     ])) as [unknown[], unknown[], Array<{ id: UserId; version: number }>, Array<BlockedRow & { user_id: UserId }>, unknown[], ...unknown[][]];
     const blockedBy = Map.groupBy(blocked, (row) => row.user_id);

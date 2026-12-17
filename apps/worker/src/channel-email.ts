@@ -108,6 +108,7 @@ export async function receiveEmail(request: Request, env: Env) {
   const email: Envelope = JSON.parse(String(data.get("email")));
   if (!isEmailAddress(email.sender) || !/^[a-z0-9_.-]{1,59}$/.test(email.channel) || !/^[a-f0-9]{64}$/.test(email.id)) return refused("Invalid sender, channel or email ID.");
   const access = await workspace(env).channelEmailSender(email.sender, email.channel);
+  if (access === null) return new Response(null, { status: 204 });
   if (typeof access === "string") return refused(access);
   const files = data.getAll("file");
   if (email.subject.length > 3000 || (email.text?.length ?? 0) > 90_000 || email.to.length + email.cc.length > 6000) return refused("Email too long. Send the longer content as an attachment.");

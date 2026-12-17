@@ -9,6 +9,8 @@ import {
   DELETION_PASSWORD_NEEDED,
   EMAIL_DOMAIN_NEEDS_EMAIL,
   EMAIL_SIGN_UP_PATH,
+  FORWARDING_PATH,
+  isEmailAddress,
   HISTORY_PAGE_SIZE,
   INVITATION_PATH,
   LOGO_PATH,
@@ -844,6 +846,23 @@ function ssoStatusOf(elsewhere: YourProfile["elsewhere"], provider: SsoProvider 
   const { ssoOnly } = elsewhere;
   const connected = connectedAt(elsewhere, provider.issuer);
   return connected || ssoOnly ? { name: provider.name, ssoOnly, connected } : null;
+}
+
+async function forwarding(request: Request, env: Env): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  if (!credentials) return problem(401, "Not signed in");
+  let change;
+  if (request.method !== "GET") {
+    const body = await jsonBodyOf(request);
+    if (!body || typeof body !== "object" || !("emailAddress" in body) || typeof body.emailAddress !== "string" || !isEmailAddress(body.emailAddress.trim())) {
+      return problem(422, "Enter a valid email address.");
+    }
+    change = { add: request.method === "POST", address: body.emailAddress.trim().toLowerCase() };
+  }
+  const result = await workspace(env).forwarding(credentials, change);
+  if (!result) return problem(401, "Sign in with a member account.");
+  if (typeof result === "string") return problem(422, result);
+  return json(result, { headers: { "Cache-Control": "no-store" } });
 }
 
 /** Your profile, for its page. */
@@ -1934,6 +1953,7 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
   if (pathname === "/api/sidebar/order" && request.method === "PUT") return () => setFavoriteOrder(request, env);
   if (pathname === "/api/users/me/profile" && request.method === "GET") return () => profile(request, env);
   if (pathname === "/api/users/me/profile" && request.method === "PATCH") return () => changeProfile(request, env);
+  if (env.QUOTA && pathname === FORWARDING_PATH && ["GET", "POST", "DELETE"].includes(request.method)) return () => forwarding(request, env);
   if (pathname === "/api/users/me" && request.method === "DELETE") return () => deleteAccount(request, env);
   if (pathname === "/api/users/me/assistant" && request.method === "PATCH") return () => changeYourAssistant(request, env);
   if (pathname === "/api/users/me/huddle-sounds" && request.method === "PATCH") return () => changeHangSounds(request, env);

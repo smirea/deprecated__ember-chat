@@ -99,6 +99,7 @@ import roomEventThreads from "../migrations/0098_room_event_threads.sql";
 import replyTimes from "../migrations/0099_reply_times.sql";
 import aiDelivery from "../migrations/0103_ai_delivery.sql";
 import channelEmail from "../migrations/0104_channel_email.sql";
+import forwardingAddresses from "../migrations/0105_forwarding_addresses.sql";
 import aiActivity from "../migrations/0102_ai_activity.sql";
 import personalAi from "../migrations/0101_personal_ai.sql";
 import avatarInvertDark from "../migrations/0100_avatar_invert_dark.sql";
@@ -234,6 +235,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0102_ai_activity.sql", scope: "room", sql: aiActivity },
   { name: "0103_ai_delivery.sql", scope: "room", sql: aiDelivery },
   { name: "0104_channel_email.sql", scope: "workspace", sql: channelEmail },
+  { name: "0105_forwarding_addresses.sql", scope: "workspace", sql: forwardingAddresses },
 ];
 
 /**

@@ -149,7 +149,7 @@ import { banProblem, type BanProblem } from "./bans";
 import { blockedWordsVersion, type BlockedWords } from "./blocked-words";
 import { botFileTokenOf, botKeyOf, directBotToken, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
 import { tokenDigest } from "./auth";
-import { channelSender, verifySender } from "./channel-email-access";
+import { channelSender, forwardingAddresses, manageForwarding, verifySender } from "./channel-email-access";
 import { AI_CLAIM, AI_RECORD, AI_ROOM, AI_TARGET, COMMON_ROOM, aiIdentity, aiOwner, aiToken, authenticateAi, reserveHandle, type AiRecord } from "./personal-ai-store";
 import { avatarChange, SAVE_WEBHOOK } from "./workspace-store";
 import { openDb, statement, type Db } from "./db";
@@ -2053,8 +2053,14 @@ export class Workspace extends DurableObject<Env> {
 
   async channelEmailSender(address: string, destination: string) {
     const access = await channelSender(this.db, this.env.SESSION_SECRET, address, destination);
-    if (typeof access === "string") return access;
+    if (!access || typeof access === "string") return access;
     return this.mailSends.attempt(access.user.id) ? access : "Too many emails. Please try again in a minute.";
+  }
+
+  async forwarding(credentials: Credentials, change?: { add: boolean; address: string }) {
+    const session = await this.session(credentials);
+    if (!session || session.guest || !this.env.QUOTA) return null;
+    return manageForwarding(this.db, session.user.id, this.env.SESSION_SECRET, change);
   }
 
   async verifyChannelEmail(credentials: Credentials, token: string) {
@@ -6297,7 +6303,11 @@ export class Workspace extends DurableObject<Env> {
     // As the sign-in page's code is offered (`Bootstrap.memberfulCodes`): while Ember can send email, and the Worker has the API key.
     const memberfulCodes = membersOnly && sendsEmail;
     const elsewhere = session.guest ? null : { membersOnly, ssoOnly: account?.ssoSignIn ?? false, accounts: person.accounts, memberfulCodes };
-    const [apps, outsideAi] = await Promise.all([this.yourApps(person.id, session.guest, account), this.yourOutsideAi(person.id, session.guest, account)]);
+    const [apps, outsideAi, forwarding] = await Promise.all([
+      this.yourApps(person.id, session.guest, account),
+      this.yourOutsideAi(person.id, session.guest, account),
+      this.env.QUOTA && !session.guest ? forwardingAddresses(this.db, person.id, this.env.SESSION_SECRET) : null,
+    ]);
     return {
       transfer: { userId: person.id, sessionId: session.id, shownAt: Date.now() },
       profile: {
@@ -6312,6 +6322,7 @@ export class Workspace extends DurableObject<Env> {
         ...(sendsEmail && { passwordResetCodes: true as const }),
         membershipNeeded,
         assistant: yourAssistantOf(account, person.picks),
+        ...(forwarding && { forwarding }),
         apps,
         outsideAi,
       },

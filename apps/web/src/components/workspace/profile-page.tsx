@@ -45,6 +45,7 @@ import { AnswerLevels } from "./answer-levels";
 import { BlockedPeople } from "./blocked-people";
 import { ConversationNotifications } from "./conversation-notifications";
 import { DeleteAccount } from "./delete-account";
+import { ForwardingSettings } from "./forwarding-settings";
 import { HangSoundSwitches } from "./hang-sound-switches";
 import { PauseNotifications } from "./pause-notifications";
 import { MemberfulConnection } from "./memberful-connection";
@@ -189,6 +190,7 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
    * loading and saving the profile alone, which change it, so a photo's answer arriving late doesn't take it away.
    */
   const [savedEmailAddress, setSavedEmailAddress] = useState<string | null>(null);
+  const [forwarding, setForwarding] = useState<Profile["forwarding"]>();
   const hasEmailAddress = savedEmailAddress !== null;
   /** The Memberful account you've connected, or none to connect yet, or null while there's nothing to show. */
   const [memberful, setMemberful] = useState<MemberfulStatus | null>(null);
@@ -230,6 +232,7 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
         setFields(saved.current);
         setSavedName(answer.profile.name);
         setSavedEmailAddress(answer.profile.emailAddress);
+        setForwarding(answer.profile.forwarding);
         showAnswer(answer);
         // Only from here and the Ember AI section's own saves, as a save of the profile or a photo can
         // answer after a change there, with your model and levels from before it.
@@ -338,6 +341,7 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
         setSavedName(answer.profile.name);
         setFields((fields) => fields && settled(fields, sent, now));
         setSavedEmailAddress(answer.profile.emailAddress);
+        setForwarding(answer.profile.forwarding);
         // The passwords leave their fields, unless others were typed meanwhile.
         if (passwordInput.current?.value === password) passwordInput.current.value = "";
         if (currentPasswordInput.current?.value === currentPassword) currentPasswordInput.current.value = "";
@@ -504,6 +508,7 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
           </Field>
           <SubmitButton disabled={!fields || saving}>Save changes</SubmitButton>
         </form>
+        {forwarding && <ForwardingSettings key={forwarding.primaryVerificationAddress ?? savedEmailAddress} primary={savedEmailAddress} initial={forwarding} />}
         {supportsAi && <section className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4">
           <h2 className="text-lg font-semibold">My AI</h2>
           <PersonalAiSettings key={me.id} ownerAvatar={avatarUrl} />
