@@ -1076,10 +1076,13 @@ describe("What a ban blocks", () => {
     const closes = halsTabs.map((tab) => closeOf(tab.ws));
     const gracesClose = closeOf(gracesTab.ws);
 
+    // A new authorization must be strictly later than the revocation.
+    vi.useFakeTimers({ toFake: ["Date"] });
     await ban(administrator, member.user.id);
     for (const close of await Promise.all(closes)) expect(close).toMatchObject({ code: CloseCode.Reconnect, reason: "Reconnect" });
     // Her own tab closes for good.
     expect(await gracesClose).toMatchObject({ code: CloseCode.Revoked, reason: "Revoked" });
+    vi.setSystemTime(Date.now() + 1);
     const readOnly = await connect(lobby, hal);
     readOnly.send({ type: "message.create", clientMessageId: "refused", body: "Can I?" });
     expect(await readOnly.next("error")).toEqual({ type: "error", message: "Request failed (429)", clientMessageId: "refused", failed: "message.create" });
@@ -1087,6 +1090,7 @@ describe("What a ban blocks", () => {
     const lifted = closeOf(readOnly.ws);
     await unban(administrator, member.user.id);
     expect(await lifted).toMatchObject({ code: CloseCode.Reconnect, reason: "Reconnect" });
+    vi.setSystemTime(Date.now() + 1);
     expect((await post(await connect(lobby, hal), "I can")).body).toBe("I can");
     // A tab from elsewhere stayed open throughout.
     expect((await post(linusElsewhere, "Still here")).body).toBe("Still here");
@@ -1106,9 +1110,11 @@ describe("What a ban blocks", () => {
     const { boost } = await halInLobby.next("boost.created");
     await adaInLobby.next("boost.created");
     const closed = closeOf(halInLobby.ws);
+    vi.useFakeTimers({ toFake: ["Date"] });
     await ban(administrator, member.user.id);
     await closed;
 
+    vi.setSystemTime(Date.now() + 1);
     const readOnly = await connect(lobby, hal);
     expect(readOnly.welcome.messages.map(({ id }) => id)).toEqual([adas.id, hals.id]);
     readOnly.send({ type: "message.create", clientMessageId: "refused", body: "Can I?" });
