@@ -51,9 +51,6 @@ In [your profile](https://chat.stf.lol/users/me/profile), use **+** beside **Ema
 to add a sender or **×** to remove one, then choose **Save changes**. The first address is
 for sign-in. Up to ten additional addresses can post by email.
 
-Posting requires a verified primary address. Ember records verification when you join through
-an emailed invitation or email-domain link. Changing the primary clears that verification.
-
 Recipients see the sender's Ember profile, subject, To and Cc, body and date.
 Open the thread for attachments.
 Keep the entire email under 8 MiB and include at most ten files, counting inline images.
