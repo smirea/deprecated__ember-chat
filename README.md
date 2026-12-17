@@ -1,16 +1,8 @@
-# [chat.stf.lol](https://chat.stf.lol)
+# Ember (retired)
 
-This is [smirea/chat.stf.lol](https://github.com/smirea/chat.stf.lol), a personal deployment of
-[Ember](https://github.com/NYLLON-SOFTWARE/ember). The feature list below describes upstream Ember.
+This fork is archived. [Workroom](https://github.com/smirea/chat.stf.lol) now serves [chat.stf.lol](https://chat.stf.lol). Its database starts fresh.
 
-- Cloudflare Workers Builds deploys `master` with `pnpm run build` and `pnpm run deploy`. Use
-  `pnpm run deploy --dry-run` to inspect the production bindings. Plain `wrangler deploy` uses
-  the upstream development configuration and would bypass these limits.
-- [Update Ember](https://github.com/smirea/chat.stf.lol/actions/workflows/update-ember.yml) checks for
-  verified releases on Mondays at 14:23 UTC or on demand. The imported beta follows betas through
-  the next stable release, then stable releases. Review the update PR before merging, especially
-  changes to deployment, migrations, storage or paid APIs. Merging publishes the update.
-- [Personal deployment notes](docs/chat.stf.lol.md) cover file limits, service availability and quota checks.
+The documentation below describes the original Ember project. The old deployment and update workflows have been retired.
 
 ---
 
