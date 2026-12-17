@@ -149,7 +149,7 @@ import { banProblem, type BanProblem } from "./bans";
 import { blockedWordsVersion, type BlockedWords } from "./blocked-words";
 import { botFileTokenOf, botKeyOf, directBotToken, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
 import { tokenDigest } from "./auth";
-import { channelSender, forwardingAddresses, manageForwarding, verifySender } from "./channel-email-access";
+import { channelSender } from "./channel-email-access";
 import { AI_CLAIM, AI_RECORD, AI_ROOM, AI_TARGET, COMMON_ROOM, aiIdentity, aiOwner, aiToken, authenticateAi, reserveHandle, type AiRecord } from "./personal-ai-store";
 import { avatarChange, SAVE_WEBHOOK } from "./workspace-store";
 import { openDb, statement, type Db } from "./db";
@@ -2052,20 +2052,9 @@ export class Workspace extends DurableObject<Env> {
   }
 
   async channelEmailSender(address: string, destination: string) {
-    const access = await channelSender(this.db, this.env.SESSION_SECRET, address, destination);
-    if (!access || typeof access === "string") return access;
+    const access = await channelSender(this.db, address, destination);
+    if (typeof access === "string") return access;
     return this.mailSends.attempt(access.user.id) ? access : "Too many emails. Please try again in a minute.";
-  }
-
-  async forwarding(credentials: Credentials, change?: { add: boolean; address: string }) {
-    const session = await this.session(credentials);
-    if (!session || session.guest || !this.env.QUOTA) return null;
-    return manageForwarding(this.db, session.user.id, this.env.SESSION_SECRET, change);
-  }
-
-  async verifyChannelEmail(credentials: Credentials, token: string) {
-    const session = await this.session(credentials);
-    return !!session && verifySender(this.db, this.env.SESSION_SECRET, session.user.id, token);
   }
 
   /** The rooms an AI app connected as `userId` with `scopes` lists: those they're in that it reaches (`reaches`). */
@@ -6303,10 +6292,10 @@ export class Workspace extends DurableObject<Env> {
     // As the sign-in page's code is offered (`Bootstrap.memberfulCodes`): while Ember can send email, and the Worker has the API key.
     const memberfulCodes = membersOnly && sendsEmail;
     const elsewhere = session.guest ? null : { membersOnly, ssoOnly: account?.ssoSignIn ?? false, accounts: person.accounts, memberfulCodes };
-    const [apps, outsideAi, forwarding] = await Promise.all([
+    const [apps, outsideAi, additionalEmailAddresses] = await Promise.all([
       this.yourApps(person.id, session.guest, account),
       this.yourOutsideAi(person.id, session.guest, account),
-      this.env.QUOTA && !session.guest ? forwardingAddresses(this.db, person.id, this.env.SESSION_SECRET) : null,
+      this.env.QUOTA && !session.guest ? this.store.additionalEmailAddresses(person.id) : null,
     ]);
     return {
       transfer: { userId: person.id, sessionId: session.id, shownAt: Date.now() },
@@ -6322,7 +6311,7 @@ export class Workspace extends DurableObject<Env> {
         ...(sendsEmail && { passwordResetCodes: true as const }),
         membershipNeeded,
         assistant: yourAssistantOf(account, person.picks),
-        ...(forwarding && { forwarding }),
+        ...(additionalEmailAddresses && { additionalEmailAddresses }),
         apps,
         outsideAi,
       },
@@ -6379,7 +6368,7 @@ export class Workspace extends DurableObject<Env> {
    */
   async changeProfile(
     credentials: Credentials,
-    changes: Pick<ProfileChanges, "name" | "username" | "emailAddress" | "bio" | "website">,
+    changes: Pick<ProfileChanges, "name" | "username" | "emailAddress" | "additionalEmailAddresses" | "bio" | "website">,
     passwordDigest: string | null,
     checked: string | null,
     pushEndpoint: string | null,
@@ -6403,7 +6392,8 @@ export class Workspace extends DurableObject<Env> {
         website: changes.website === undefined ? person.website : changes.website || null,
       };
       const listed = (["name", "username", "bio", "website"] as const).some((field) => profile[field] !== person[field]);
-      if (!listed && profile.emailAddress === person.emailAddress && passwordDigest === null) return this.yourProfile(person, session);
+      const extra = this.env.QUOTA && !session.guest ? changes.additionalEmailAddresses : undefined;
+      if (!listed && profile.emailAddress === person.emailAddress && !extra && passwordDigest === null) return this.yourProfile(person, session);
       if (takesReservedName(person.name, profile.name)) return "name reserved";
       if (await this.takesAgentsName(person.name, profile.name)) return "agent's name";
       const newFields = (["name", "username", "bio", "website"] as const).filter((field) => profile[field] !== person[field]);
@@ -6419,9 +6409,11 @@ export class Workspace extends DurableObject<Env> {
       // Read again here too, since an account can be connected meanwhile.
       const alone = passwordDigest === null ? null : signsInElsewhereAlone(person, memberfulSite, await this.ssoIssuer());
       if (alone) return alone;
-      if (profile.emailAddress !== person.emailAddress && profile.emailAddress !== null && (await this.store.personWithEmailAddress(profile.emailAddress))) {
-        return "email address taken";
+      if (profile.emailAddress !== person.emailAddress && profile.emailAddress !== null) {
+        if (await this.store.personWithEmailAddress(profile.emailAddress)) return "email address taken";
+        if (this.env.QUOTA && !extra && (await this.store.additionalEmailAddresses(user.id)).includes(profile.emailAddress.toLowerCase())) return "email address taken";
       }
+      if (extra?.length && (extra.includes(profile.emailAddress?.toLowerCase() ?? "") || await this.store.emailsInUse(user.id, extra))) return "email address taken";
 
       const now = Date.now();
       const at = new Date(now).toISOString();
@@ -6435,7 +6427,7 @@ export class Workspace extends DurableObject<Env> {
         // Their sessions are read again, so they're signed in by the name they have now.
         queued = await this.sessions.change(
           (session) => session.user.id === user.id,
-          () => this.store.changeProfile(user.id, { ...profile, passwordDigest }, at, ended),
+          () => this.store.changeProfile(user.id, { ...profile, additionalEmailAddresses: extra, passwordDigest }, at, ended),
         );
         if (passwordDigest !== null || profile.emailAddress !== person.emailAddress) this.cancelPasswordResets(user.id);
       } finally {

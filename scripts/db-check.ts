@@ -11,9 +11,8 @@ Bun.plugin({
 });
 
 const { MIGRATIONS } = await import("../apps/worker/src/migrations");
-const { MAIL_SENDER, MAIL_ROOM, VERIFY_SENDER, FORWARDING_ADDRESSES, ADD_FORWARDING, REMOVE_FORWARDING, VERIFY_FORWARDING } =
-  await import("../apps/worker/src/channel-email-access");
-const { AVATAR_OWNER, MESSAGE_BOTS, BOT_WEBHOOK, MENTIONABLE_MEMBERS } = await import("../apps/worker/src/workspace-store");
+const { MAIL_SENDER, MAIL_ROOM } = await import("../apps/worker/src/channel-email-access");
+const { ADDITIONAL_EMAILS, EMAILS_IN_USE, AVATAR_OWNER, MESSAGE_BOTS, BOT_WEBHOOK, MENTIONABLE_MEMBERS } = await import("../apps/worker/src/workspace-store");
 const { AI_CLAIM, AI_PROVISION, AI_RECORD, AI_ROOM, AI_HANDLE_TAKEN, AI_TARGET } = await import("../apps/worker/src/personal-ai-store");
 const { UNDELIVERED_EVENTS } = await import("../apps/worker/src/room-log");
 const { MESSAGE_BY_ID, NEWEST_MESSAGES, NEWEST_REPLIES, AI_MESSAGES, AI_DELTA, NEXT_AI_RETRY, AI_INPUTS, DEFER_AI, DELIVER_TO_AI, PENDING_REPLIES, START_AI_REPLY, FINISH_AI_REPLY, FAIL_AI_REPLY } = await import("../apps/worker/src/store");
@@ -31,8 +30,7 @@ for (const upgrade of [false, true]) {
   assert.deepEqual(db.query("SELECT owner_id FROM personal_ai ORDER BY owner_id").values(), upgrade ? [["admin"], ["human"]] : []);
   for (const [name, sql] of Object.entries({
     AI_CLAIM,
-    MAIL_SENDER, MAIL_ROOM, VERIFY_SENDER,
-    FORWARDING_ADDRESSES, ADD_FORWARDING, REMOVE_FORWARDING, VERIFY_FORWARDING,
+    MAIL_SENDER, MAIL_ROOM, ADDITIONAL_EMAILS, EMAILS_IN_USE,
     AI_PROVISION,
     AI_RECORD,
     AI_ROOM,

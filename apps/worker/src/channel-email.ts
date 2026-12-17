@@ -1,7 +1,6 @@
 import { isEmailAddress, isKeepableFileName, type Card, type CardPart } from "@ember/protocol";
 import { bodyFromPlainText } from "@ember/richtext";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
-import { credentialsOf, isCrossSite } from "./auth";
 import { escapeHtml } from "./encoding";
 import type { Env } from "./env";
 import { objectKey, type AttachedFile } from "./files/blobs";
@@ -108,7 +107,6 @@ export async function receiveEmail(request: Request, env: Env) {
   const email: Envelope = JSON.parse(String(data.get("email")));
   if (!isEmailAddress(email.sender) || !/^[a-z0-9_.-]{1,59}$/.test(email.channel) || !/^[a-f0-9]{64}$/.test(email.id)) return refused("Invalid sender, channel or email ID.");
   const access = await workspace(env).channelEmailSender(email.sender, email.channel);
-  if (access === null) return new Response(null, { status: 204 });
   if (typeof access === "string") return refused(access);
   const files = data.getAll("file");
   if (email.subject.length > 3000 || (email.text?.length ?? 0) > 90_000 || email.to.length + email.cc.length > 6000) return refused("Email too long. Send the longer content as an attachment.");
@@ -141,21 +139,4 @@ export async function receiveEmail(request: Request, env: Env) {
   } finally {
     if (discard && uploaded.length) await bucket.delete(uploaded.map(({ file }) => objectKey(file.id)));
   }
-}
-
-export async function confirmEmail(request: Request, env: Env) {
-  const page = (content: string, status = 200) => new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Verify email · Ember</title>
-    <style>:root{color-scheme:light dark;font:17px/1.5 system-ui}main{max-width:30rem;margin:12vh auto;padding:1.5rem}button{font:inherit;padding:.5em 1em;cursor:pointer}</style>
-    <main><h1>Ember</h1>${content}</main></html>`,
-    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "origin", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'" } },
-  );
-  const credentials = await credentialsOf(request, env);
-  if (!credentials) return page('<a href="/" target="_blank" rel="noopener">Sign in to Ember</a>, then open your email link again.', 401);
-  if (request.method === "GET") return page('<p>Verify the email address on your signed-in account to post to your channels by email.</p><form method="post"><button>Verify my email</button></form>');
-  if (request.method !== "POST" || isCrossSite(request)) return page("Open the link in your email to verify.", 403);
-  const token = new URL(request.url).searchParams.get("token") ?? "";
-  return await workspace(env).verifyChannelEmail(credentials, token)
-    ? page('<p>Email verified. Resend your email to post it in the channel.</p><a href="/">Open Ember</a>')
-    : page("The link expired, was already used or belongs to another account. Send your email again to try again.", 400);
 }

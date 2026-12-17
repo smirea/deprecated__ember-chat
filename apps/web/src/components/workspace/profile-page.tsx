@@ -4,6 +4,7 @@ import {
   MAX_AVATAR_SIZE,
   MAX_BIO_LENGTH,
   MAX_EMAIL_ADDRESS_LENGTH,
+  MAX_FORWARDING_ADDRESSES,
   MAX_PASSWORD_LENGTH,
   MAX_USER_NAME_LENGTH,
   MAX_WEBSITE_LENGTH,
@@ -27,7 +28,8 @@ import type { HangSounds } from "@ember/protocol/hangs";
 import { AUTH_FORM } from "@/components/auth-page";
 import { FIELD_INPUT, Field, SubmitButton } from "@/components/field";
 import { useFlash } from "@/components/flash";
-import { LogOut } from "@/components/icons/iconoir";
+import { LogOut, Plus, Xmark } from "@/components/icons/iconoir";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { UsernameField } from "@/components/username-field";
 import { useAccount } from "@/hooks/use-account";
@@ -45,7 +47,6 @@ import { AnswerLevels } from "./answer-levels";
 import { BlockedPeople } from "./blocked-people";
 import { ConversationNotifications } from "./conversation-notifications";
 import { DeleteAccount } from "./delete-account";
-import { ForwardingSettings } from "./forwarding-settings";
 import { HangSoundSwitches } from "./hang-sound-switches";
 import { PauseNotifications } from "./pause-notifications";
 import { MemberfulConnection } from "./memberful-connection";
@@ -92,13 +93,14 @@ export const AVATAR_CHANGED = "It may take up to 30 minutes to change everywhere
 type Picture = Pick<Profile, "avatarUrl" | "avatar">;
 
 /** The form's fields as typed, but for the passwords, which only their fields hold. */
-type Fields = Record<(typeof FIELDS)[number], string>;
+type Fields = Record<(typeof FIELDS)[number], string> & Pick<Profile, "additionalEmailAddresses">;
 
 /** A profile in the form. */
-const fieldsOf = ({ name, username, emailAddress, bio, website }: Profile): Fields => ({
+const fieldsOf = ({ name, username, emailAddress, additionalEmailAddresses, bio, website }: Profile): Fields => ({
   name,
   username: username ?? "",
   emailAddress: emailAddress ?? "",
+  additionalEmailAddresses,
   bio: bio ?? "",
   website: website ?? "",
 });
@@ -112,6 +114,9 @@ function changesOf(saved: Fields, typed: Fields, password: string, currentPasswo
   const changes: ProfileChanges = password ? { password } : {};
   if (currentPassword) changes.currentPassword = currentPassword;
   for (const field of FIELDS) if (typed[field] !== saved[field]) changes[field] = typed[field];
+  if (typed.additionalEmailAddresses && typed.additionalEmailAddresses !== saved.additionalEmailAddresses) {
+    changes.additionalEmailAddresses = typed.additionalEmailAddresses.filter(Boolean);
+  }
   return changes;
 }
 
@@ -131,6 +136,7 @@ async function keepingThisBrowsersPush(changes: ProfileChanges): Promise<Profile
 function settled(typed: Fields, sent: Fields, saved: Fields): Fields {
   const fields = { ...typed };
   for (const field of FIELDS) if (typed[field] === sent[field]) fields[field] = saved[field];
+  if (typed.additionalEmailAddresses === sent.additionalEmailAddresses) fields.additionalEmailAddresses = saved.additionalEmailAddresses;
   return fields;
 }
 
@@ -190,7 +196,6 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
    * loading and saving the profile alone, which change it, so a photo's answer arriving late doesn't take it away.
    */
   const [savedEmailAddress, setSavedEmailAddress] = useState<string | null>(null);
-  const [forwarding, setForwarding] = useState<Profile["forwarding"]>();
   const hasEmailAddress = savedEmailAddress !== null;
   /** The Memberful account you've connected, or none to connect yet, or null while there's nothing to show. */
   const [memberful, setMemberful] = useState<MemberfulStatus | null>(null);
@@ -232,7 +237,6 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
         setFields(saved.current);
         setSavedName(answer.profile.name);
         setSavedEmailAddress(answer.profile.emailAddress);
-        setForwarding(answer.profile.forwarding);
         showAnswer(answer);
         // Only from here and the Ember AI section's own saves, as a save of the profile or a photo can
         // answer after a change there, with your model and levels from before it.
@@ -322,8 +326,12 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
     );
   }
 
-  const change = (field: keyof Fields) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+  const change = (field: (typeof FIELDS)[number]) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setFields((fields) => fields && { ...fields, [field]: event.target.value });
+
+  const emails = [fields?.emailAddress ?? "", ...(fields?.additionalEmailAddresses ?? [])];
+  const setEmails = ([emailAddress = "", ...additionalEmailAddresses]: string[]) =>
+    setFields((fields) => fields && { ...fields, emailAddress, additionalEmailAddresses });
 
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -341,7 +349,6 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
         setSavedName(answer.profile.name);
         setFields((fields) => fields && settled(fields, sent, now));
         setSavedEmailAddress(answer.profile.emailAddress);
-        setForwarding(answer.profile.forwarding);
         // The passwords leave their fields, unless others were typed meanwhile.
         if (passwordInput.current?.value === password) passwordInput.current.value = "";
         if (currentPasswordInput.current?.value === currentPassword) currentPasswordInput.current.value = "";
@@ -412,17 +419,37 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
           </Field>
           <UsernameField value={fields?.username ?? ""} onChange={(username) => setFields((fields) => fields && { ...fields, username })} disabled={!fields} />
           <Field id="user_email_address" label="Email address" translation="email_address">
-            <Input
-              id="user_email_address"
-              type="email"
-              autoComplete="username"
-              placeholder="Enter your email address"
-              maxLength={MAX_EMAIL_ADDRESS_LENGTH}
-              disabled={!fields}
-              value={fields?.emailAddress ?? ""}
-              onChange={change("emailAddress")}
-              className={FIELD_INPUT}
-            />
+            {emails.map((address, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Input
+                    id={i === 0 ? "user_email_address" : undefined}
+                    aria-label={i === 0 ? undefined : `Additional email address ${i}`}
+                    type="email"
+                    autoComplete={i === 0 ? "username" : "off"}
+                    autoFocus={i > 0 && !address}
+                    placeholder="Enter your email address"
+                    maxLength={MAX_EMAIL_ADDRESS_LENGTH}
+                    disabled={!fields}
+                    value={address}
+                    onChange={i === 0 ? change("emailAddress") : event => setEmails(emails.with(i, event.target.value))}
+                    className={cn(FIELD_INPUT, fields?.additionalEmailAddresses && "pr-11")}
+                  />
+                  {fields?.additionalEmailAddresses && (i > 0 || address) && (
+                    <Button type="button" variant="ghost" size="icon" className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                      aria-label={`Remove ${address || "email address"}`} onClick={() => setEmails(emails.filter((_, index) => index !== i))}>
+                      <Xmark className="size-5" />
+                    </Button>
+                  )}
+                </div>
+                {i === 0 && fields?.additionalEmailAddresses && (
+                  <Button type="button" variant="outline" size="icon-lg" aria-label="Add email address"
+                    disabled={emails.length > MAX_FORWARDING_ADDRESSES || emails.includes("")} onClick={() => setEmails([...emails, ""])}>
+                    <Plus className="size-5" />
+                  </Button>
+                )}
+              </div>
+            ))}
           </Field>
           {!signsInElsewhereAlone && (
             <Field id="user_password" label="New password" translation="update_password">
@@ -508,7 +535,6 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHangSou
           </Field>
           <SubmitButton disabled={!fields || saving}>Save changes</SubmitButton>
         </form>
-        {forwarding && <ForwardingSettings key={forwarding.primaryVerificationAddress ?? savedEmailAddress} primary={savedEmailAddress} initial={forwarding} />}
         {supportsAi && <section className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4">
           <h2 className="text-lg font-semibold">My AI</h2>
           <PersonalAiSettings key={me.id} ownerAvatar={avatarUrl} />

@@ -1255,23 +1255,17 @@ export interface PersonAnswer {
   agent?: AgentProfile;
 }
 
-export const FORWARDING_PATH = "/api/users/me/forwarding-addresses";
 export const MAX_FORWARDING_ADDRESSES = 10;
-
-export interface ForwardingAddresses {
-  primaryVerified: boolean;
-  primaryVerificationAddress: string | null;
-  addresses: { emailAddress: string; verificationAddress: string | null; unavailable: boolean }[];
-}
 
 /** You, as your profile shows you. */
 export interface Profile {
-  forwarding?: ForwardingAddresses;
   name: string;
   /** The username you picked, which typing @ finds you by too, or null while you have none. */
   username: string | null;
   /** Null for someone who signed in with just a name, or who took theirs out. */
   emailAddress: string | null;
+  /** Private sender addresses for channel email. Only emailAddress signs you in. */
+  additionalEmailAddresses?: string[];
   /** What you say about yourself, or null when you haven't said. */
   bio: string | null;
   /** The address of your website, which your card and page link, or null when you haven't given one. */
@@ -1326,6 +1320,7 @@ export interface ProfileChanges {
   /** Your username, as typed, which is kept as `usernameOf` keeps one, or a blank one to have none. */
   username?: string;
   emailAddress?: string;
+  additionalEmailAddresses?: string[];
   password?: string;
   bio?: string;
   /** Your website's address, as typed, which is kept as `websiteOf` keeps one, or a blank one to have none. */
@@ -3509,7 +3504,7 @@ const PROFILE_FIELDS = {
   website: "Website",
   currentPassword: "Current password",
   pushSubscriptionEndpoint: "Push subscription endpoint",
-} as const satisfies Record<keyof ProfileChanges, string>;
+} as const satisfies Record<Exclude<keyof ProfileChanges, "additionalEmailAddresses">, string>;
 
 /**
  * Parses an untrusted change to your profile. Returns why it's refused instead. Each field is saved as
@@ -3522,7 +3517,7 @@ const PROFILE_FIELDS = {
 export function parseProfileChanges(data: unknown): ProfileChanges | string {
   if (!isJsonObject(data)) return "Expected a JSON object";
   const changes: ProfileChanges = {};
-  for (const [field, label] of Object.entries(PROFILE_FIELDS) as [keyof ProfileChanges, string][]) {
+  for (const [field, label] of Object.entries(PROFILE_FIELDS) as [keyof typeof PROFILE_FIELDS, string][]) {
     const value = data[field];
     if (value === undefined) continue;
     if (typeof value !== "string") return `${label} must be text`;
@@ -3536,6 +3531,14 @@ export function parseProfileChanges(data: unknown): ProfileChanges | string {
   if (changes.emailAddress !== undefined) {
     if (changes.emailAddress.length > MAX_EMAIL_ADDRESS_LENGTH) return EMAIL_ADDRESS_TOO_LONG;
     if (changes.emailAddress !== "" && !isEmailAddress(changes.emailAddress)) return EMAIL_ADDRESS_NEEDED;
+  }
+  const extra = data.additionalEmailAddresses;
+  if (extra !== undefined) {
+    if (!Array.isArray(extra) || extra.length > MAX_FORWARDING_ADDRESSES) return `Add up to ${MAX_FORWARDING_ADDRESSES} additional email addresses.`;
+    if (!extra.every(address => typeof address === "string" && isEmailAddress(address))) return EMAIL_ADDRESS_NEEDED;
+    const addresses = extra.map(address => address.toLowerCase());
+    if (new Set(addresses).size !== addresses.length) return "Enter each email address only once.";
+    changes.additionalEmailAddresses = addresses;
   }
   if (changes.password !== undefined && isPasswordTooLong(changes.password)) return PASSWORD_TOO_LONG;
   // A blank one keeps the password you have.

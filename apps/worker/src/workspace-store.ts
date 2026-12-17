@@ -711,7 +711,7 @@ export interface AvatarChange {
 }
 
 /** What `WorkspaceStore.changeProfile` saves: someone's profile, and the digest of a new password, or null to keep theirs. */
-export interface ProfileChange extends Pick<Profile, "name" | "username" | "emailAddress" | "bio" | "website"> {
+export interface ProfileChange extends Pick<Profile, "name" | "username" | "emailAddress" | "additionalEmailAddresses" | "bio" | "website"> {
   passwordDigest: string | null;
 }
 
@@ -1259,6 +1259,10 @@ const passwordIn = ([row]: PasswordRow[]) => (row ? { userId: row.id, passwordDi
 
 /** The lowercase email addresses, among those in ?1, a JSON array, that someone has whatever their case. */
 const TAKEN_EMAIL_ADDRESSES = `SELECT lower(email_address) AS email_address FROM users WHERE lower(email_address) IN (SELECT lower(value) FROM json_each(?1))`;
+
+export const ADDITIONAL_EMAILS = `SELECT email_address FROM forwarding_addresses WHERE user_id = ? AND challenge IS NULL ORDER BY rowid`;
+export const EMAILS_IN_USE = `SELECT 1 FROM users WHERE lower(email_address) IN (SELECT value FROM json_each(?1)) AND id <> ?2
+  UNION ALL SELECT 1 FROM forwarding_addresses WHERE email_address IN (SELECT value FROM json_each(?1)) AND challenge IS NULL AND user_id <> ?2 LIMIT 1`;
 
 /**
  * The people the accounts at issuer ?1 with the subjects ?2, a JSON array, are linked to, with when each
@@ -5264,6 +5268,14 @@ export class WorkspaceStore {
     return new Set(rows.map((row) => row.email_address));
   }
 
+  async additionalEmailAddresses(userId: UserId): Promise<string[]> {
+    return (await this.db.all<{ email_address: string }>(ADDITIONAL_EMAILS, userId)).map(row => row.email_address);
+  }
+
+  async emailsInUse(userId: UserId, addresses: string[]): Promise<boolean> {
+    return (await this.db.all(EMAILS_IN_USE, JSON.stringify(addresses), userId)).length > 0;
+  }
+
   /** The invitations no one has accepted, newest first. */
   async invitations(): Promise<EmailInvitation[]> {
     return (await this.db.all<InvitationRow>(INVITATIONS)).map(invitationOf);
@@ -7327,10 +7339,16 @@ export class WorkspaceStore {
    * they had one and keep an email address to sign in with (`UNLINK_ON_NEW_PASSWORD`). Answers whether it
    * queued any.
    */
-  async changeProfile(userId: UserId, { name, username, emailAddress, bio, website, passwordDigest }: ProfileChange, now: string, ended: EndedByPassword | null): Promise<boolean> {
-    const change = statement(CHANGE_PROFILE, name, username, emailAddress, bio, website, passwordDigest, now, userId);
+  async changeProfile(userId: UserId, { name, username, emailAddress, additionalEmailAddresses, bio, website, passwordDigest }: ProfileChange, now: string, ended: EndedByPassword | null): Promise<boolean> {
+    const changes = [statement(CHANGE_PROFILE, name, username, emailAddress, bio, website, passwordDigest, now, userId)];
+    if (additionalEmailAddresses) {
+      changes.push(statement("DELETE FROM forwarding_addresses WHERE user_id = ?", userId));
+      if (additionalEmailAddresses.length) {
+        changes.push(statement("INSERT INTO forwarding_addresses (user_id, email_address) SELECT ?, value FROM json_each(?)", userId, JSON.stringify(additionalEmailAddresses)));
+      }
+    }
     if (!ended) {
-      await this.db.batch([change]);
+      await this.db.batch(changes);
       return false;
     }
     const [queued] = await this.db.batch([
@@ -7343,7 +7361,7 @@ export class WorkspaceStore {
       statement(`DELETE FROM memberful_connection_codes WHERE user_id = ?`, userId),
       statement(`DELETE FROM password_resets WHERE user_id = ?`, userId),
       statement(UNLINK_ON_NEW_PASSWORD, userId, emailAddress),
-      change,
+      ...changes,
     ]);
     return queued!.length > 0;
   }

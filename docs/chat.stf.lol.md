@@ -40,23 +40,22 @@ or enable the paid assistant. The owner's T3 provider may charge for running a t
 Ember sends through Cloudflare Email Service. The deployment fixes the From address to
 `chat@stf.lol`, and the Worker's `EMAIL` binding permits only that sender. No Resend key is used.
 
-To share an email, send or forward it to `chat+general@stf.lol` from a verified address
+To share an email, send or forward it to `chat+general@stf.lol` from an address
 on your Ember account. Use the channel name in lowercase with spaces replaced by hyphens.
 For names that collide, contain characters outside `a-z`, digits, periods, underscores and
 hyphens, or exceed 59 characters, use `chat+<room-id>@stf.lol` with the ID after `/rooms/`
 in the URL. Both open and private channels require current membership. Direct messages
 are excluded. Creating, renaming, joining or leaving a channel takes effect immediately.
 
-Open [your profile](https://chat.stf.lol/users/me/profile) and find **Forwarding addresses**.
-Verify the primary email first, then add up to ten other addresses. For each unverified address,
-send a blank email from that mailbox directly to its one-time address and click **Check verification**.
-Verification mail stays out of chat. Extra addresses are only for posting by email. Removing
-one cuts off its access immediately. Changing the primary pauses forwarding until you verify it.
+In [your profile](https://chat.stf.lol/users/me/profile), use **+** beside **Email address**
+to add a sender or **×** to remove one, then choose **Save changes**. The first address is
+for sign-in. Up to ten additional addresses can post by email.
 
-If you email a channel before verifying the primary, Ember can also reply with a single-use
-link. Open it while signed in to that account, confirm within 30 minutes and resend. The
-original message stays out of chat. Recipients see the sender's
-Ember profile, subject, To and Cc, body and date. Open the thread for attachments.
+Posting requires a verified primary address. Ember records verification when you join through
+an emailed invitation or email-domain link. Changing the primary clears that verification.
+
+Recipients see the sender's Ember profile, subject, To and Cc, body and date.
+Open the thread for attachments.
 Keep the entire email under 8 MiB and include at most ten files, counting inline images.
 
 Cloudflare Email Routing has subaddressing enabled on `stf.lol`. The existing `chat@stf.lol`

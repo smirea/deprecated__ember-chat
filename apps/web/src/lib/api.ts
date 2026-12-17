@@ -1,7 +1,5 @@
 import {
   AVATAR_PATH,
-  FORWARDING_PATH,
-  type ForwardingAddresses,
   LOGO_PATH,
   MEMBERFUL_CONNECTION_CODES_PATH,
   MEMBERFUL_CONNECTIONS_PATH,
@@ -439,10 +437,6 @@ export async function fetchPerson(userId: UserId): Promise<PersonAnswer> {
 /** Your profile, for the profile page: your name, email address and bio, and a new sign-in link. */
 export async function fetchProfile(): Promise<ProfileAnswer> {
   return request<ProfileAnswer>("/api/users/me/profile");
-}
-
-export function forwardingAddresses(change?: { method: "POST" | "DELETE"; emailAddress: string }) {
-  return request<ForwardingAddresses>(FORWARDING_PATH, change && { method: change.method, body: JSON.stringify({ emailAddress: change.emailAddress }) });
 }
 
 /**

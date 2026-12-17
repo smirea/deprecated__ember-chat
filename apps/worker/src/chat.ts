@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { confirmEmail, receiveEmail } from "./channel-email";
+import { receiveEmail } from "./channel-email";
 import { withFiles } from "./files/budget";
 import type { Env } from "./env";
 import ember from "./index";
@@ -14,7 +14,6 @@ export default {
     const denied = await checkQuota(request, env);
     if (denied) return denied;
     const { pathname } = new URL(request.url);
-    if (pathname === "/verify-email") return confirmEmail(request, env);
     if (/^\/api\/account\/(assistant|huddles|resend_api_key)(\/|$)/.test(pathname) && request.method !== "DELETE") {
       return Response.json({ error: "This integration is disabled on the free plan." }, { status: 403 });
     }
