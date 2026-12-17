@@ -10,8 +10,7 @@ const local = ["localhost", "127.0.0.1"].includes(origin.hostname);
 if (site !== origin.origin || (!local && origin.protocol !== "https:") || !/^[a-z0-9][a-z0-9_.-]*-ai$/.test(handle ?? ""))
   throw Error("Expected Ember origin and AI handle");
 const home = process.env.T3CODE_HOME || join(homedir(), ".t3");
-const t3 = Bun.which("t3");
-if (!t3) throw Error("Install the T3 CLI first");
+const t3 = Bun.which("t3") ?? Bun.which(join(home, "bin", "t3")) ?? Bun.which(join(homedir(), ".local", "bin", "t3"));
 const setup = setupFor(site, handle);
 const identity = Bun.file(setup.identity);
 const helper = join(import.meta.dir, "ember-ai.mjs");
@@ -32,7 +31,30 @@ async function run(args, input) {
   return JSON.parse(out);
 }
 
-const cli = (...args) => run([t3, ...args, "--json"]);
+async function cli(...args) {
+  if (!t3) throw Error("Cannot find t3 on this machine. Run setup on the T3 server with its CLI installed.");
+  try {
+    return await run([t3, ...args, "--json"]);
+  } catch (error) {
+    throw Error("t3 " + args.slice(0, 2).join(" ") + " failed: " + error.message);
+  }
+}
+
+async function hookBase() {
+  if (local) {
+    const runtime = await Bun.file(join(home, "userdata/server-runtime.json")).json();
+    return new URL("/api/hooks/", runtime.origin);
+  }
+  const connect = await cli("connect", "status");
+  if (!connect.linked || !connect.relayUrl) throw Error("Enable T3 Connect on the server running this thread");
+  const config = await optional(join(home, "userdata/secrets/cloud-endpoint-runtime-config.bin"));
+  const endpoint = config?.tunnelName?.split("-").at(-1);
+  if (!/^[a-f0-9]{16}$/.test(endpoint ?? "")) throw Error("Missing T3 Connect endpoint. Check T3CODE_HOME and T3 Connect on this machine.");
+  return new URL("/v1/hooks/" + endpoint + "/", connect.relayUrl);
+}
+
+const messageHook = hooks => hooks.find(hook => hook.workflow === name && hook.name === "message");
+
 async function available(threadId) {
   if (!/^[a-zA-Z0-9][\w-]{0,127}$/.test(threadId ?? "")) throw Error("Expected a T3 thread ID");
   const { thread } = await cli("thread", "show", threadId, "--messages", "0");
@@ -81,27 +103,19 @@ async function install(orchestrator) {
   if (!refresh && !await available(orchestrator)) throw Error("Use an open orchestrator thread without a pending question");
   for (const file of [helper, skill, worker]) if (!await Bun.file(file).exists()) throw Error("Missing " + file);
   const hooks = await cli("workflow", "hooks");
-  if (refresh && !hooks.some(hook => hook.workflow === name && hook.name === "message"))
+  if (refresh && !messageHook(hooks))
     throw Error("No installed workflow. Use upgrade THREAD to connect this AI.");
+  const base = refresh ? null : await hookBase();
   const folder = process.env.T3CODE_WORKFLOWS || join(home, "workflows");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   save(join(folder, name + ".ts"), definition());
   if (refresh) return;
   for (let attempt = 0; attempt < 20; attempt++) {
     await Bun.sleep(500);
-    const hook = (await cli("workflow", "hooks")).find(hook => hook.workflow === name && hook.name === "message");
+    const hook = messageHook(await cli("workflow", "hooks"));
     if (!hook) continue;
     if (!hook.path.startsWith("/api/hooks/wf-" + name + ".message/")) throw Error("Unexpected workflow path");
-    if (local) {
-      const runtime = await Bun.file(join(home, "userdata/server-runtime.json")).json();
-      return new URL(hook.path, runtime.origin).href;
-    }
-    const connect = await cli("connect", "status");
-    if (!connect.linked || !connect.relayUrl) throw Error("Enable T3 Connect on this machine");
-    const { tunnelName } = await Bun.file(join(home, "userdata/secrets/cloud-endpoint-runtime-config.bin")).json();
-    const endpoint = tunnelName.split("-").at(-1);
-    if (!/^[a-f0-9]{16}$/.test(endpoint)) throw Error("Missing T3 Connect endpoint");
-    return new URL(hook.path.replace("/api/hooks/", "/v1/hooks/" + endpoint + "/"), connect.relayUrl).href;
+    return new URL(hook.path.slice("/api/hooks/".length), base).href;
   }
   throw Error("T3 did not load " + name + ". Check Workflows → Definitions.");
 }
@@ -115,9 +129,11 @@ async function messageBody(args) {
   const options = {};
   while (args.length) {
     const flag = args.shift();
-    if (flag === "--room") options.inRoom = true;
-    else if (["--html", "--title", "--height"].includes(flag) && args[0]) options[flag.slice(2)] = args.shift();
-    else throw Error("Expected [--room] [--html FILE --title TITLE --height PX]");
+    if (["--channel", "--room", "--thread"].includes(flag)) {
+      if ("inRoom" in options) throw Error("Choose one of --channel or --thread");
+      options.inRoom = flag !== "--thread";
+    } else if (["--html", "--title", "--height"].includes(flag) && args[0]) options[flag.slice(2)] = args.shift();
+    else throw Error("Expected [--channel|--thread] [--html FILE --title TITLE --height PX]");
   }
   if (options.html) {
     const page = Bun.file(options.html);
@@ -132,7 +148,13 @@ async function messageBody(args) {
 }
 
 async function route() {
-  if (command === "setup") return setup.inspect(room);
+  if (command === "setup") {
+    const saved = await setup.inspect(room);
+    if (id !== "--check") return saved;
+    const hooks = await cli("workflow", "hooks");
+    await hookBase();
+    return { ...saved, workflowInstalled: !!messageHook(hooks) };
+  }
   if (command === "pair" || command === "upgrade") {
     const input = command === "pair" ? JSON.parse(await Bun.stdin.text()) : await identity.json();
     const { ownerId, code, token } = input;
@@ -143,6 +165,8 @@ async function route() {
       for (const field of Object.keys(answers))
         if (field in input && !answers[field]) throw Error("Invalid " + field);
     }
+    // The owner may have renamed the bot on a different machine since this setup was saved.
+    if (command === "upgrade" || !("name" in input)) delete answers.name;
     const webhookUrl = await install(room);
     if (!webhookUrl) return { updated: name };
     return run([process.execPath, helper, site, handle, "connect"], JSON.stringify({
@@ -170,7 +194,7 @@ async function route() {
     if (!room || (command === "update" && !id)) throw Error("Use publish ROOM [ROOT] or update ROOM MESSAGE");
     const destination = command === "update" ? { replace: id } : { thread: id?.startsWith("--") ? undefined : id };
     const body = await messageBody(process.argv.slice(destination.replace || destination.thread ? 7 : 6));
-    if (!body.html || body.inRoom || (destination.replace && body.text)) throw Error("Supply --html FILE. Updates preserve the original caption.");
+    if (!body.html || "inRoom" in body || (destination.replace && body.text)) throw Error("Supply --html FILE. Updates preserve the original caption.");
     const { message } = await api("messages", { ...body, ...destination, room, replyTo: null });
     return { messageId: message.id };
   }
@@ -193,22 +217,40 @@ async function route() {
       } while (older);
       const messages = pages.reverse().flat().filter(m => !after || m.id > after || ids.includes(m.id));
       await api("pickup", { room: channel, ids });
-      save(file, JSON.stringify({ ...batch, pickedUp: true }));
-      return { room: channel, root, inputs: ids, messages };
+      // A placement hint can require a decision, but message text alone must never widen the audience.
+      const chooseDestination = messages.some(m => ids.includes(m.id) &&
+        /\b(?:in|to|into|on) (?:this |the |our )?(?:main )?(?:channel|room)\b|\b(?:not in|outside|instead of) (?:a |the |this )?thread\b/i.test(m.text));
+      save(file, JSON.stringify({ ...batch, pickedUp: true, chooseDestination }));
+      const placement = chooseDestination ? "Choose --channel for a top-level post here or --thread for a threaded reply. Applies to HTML too." : undefined;
+      return { room: channel, root, inputs: ids, placement, messages };
     }
     if (!batch.pickedUp) throw Error("Pick up this delivery before finishing it");
     const body = { room: channel, ids };
-    let messageId;
+    let messageId, channelPost;
     if (command === "reply") {
       const content = await messageBody(process.argv.slice(6));
+      if (batch.chooseDestination && !("inRoom" in content))
+        throw Error("The request mentions reply placement. Retry reply " + room + " with --channel for this channel or --thread for the thread. Nothing was sent.");
       const { message } = await api("messages", { ...body, ...content, replyTo: through });
       messageId = message.id;
+      channelPost = content.inRoom && !message.parentId;
     } else await api("seen", body);
     const cursor = cursorFile(channel, root);
     const previous = await optional(cursor);
     if (previous?.generation !== generation || previous.thread !== thread || previous.lastProcessedMessageId < through)
       save(cursor, JSON.stringify({ thread, generation, lastProcessedMessageId: through }));
     rmSync(file, { force: true });
+    if (channelPost && generation !== "dispatcher") {
+      try {
+        await setup.update(bot, current => {
+          const source = current.routes[channel + "." + root];
+          if (source?.thread === thread && (source.generation ?? "legacy") === generation)
+            current.routes[channel + "." + messageId] ??= { room: channel, root: messageId, thread, generation: crypto.randomUUID() };
+        });
+      } catch (error) {
+        return { handled: ids, messageId, warning: "Already posted. Could not bind follow-ups: " + error.message };
+      }
+    }
     return { handled: ids, messageId };
   }
   if (command === "list") return Object.values(profile.routes);
@@ -275,7 +317,7 @@ async function route() {
   const helperCommand = `bun ${JSON.stringify(helper)} ${site} ${handle}`;
   const role = dispatch
     ? `Route only. Follow ${skill}. Assign with ${routerCommand} forward ${room} ${ids.at(-1)} THREAD and end immediately. Never answer the user or follow the worker.`
-    : `You own this messenger conversation. Read all relevant context first, then reply briefly in Ember yourself. No dispatcher reports. Follow ${worker} for chat and HTML. Finish with ${routerCommand} reply ${runId} [--html FILE] or seen ${runId}.`;
+    : `You own this messenger conversation. Read all relevant context first, then reply briefly in Ember yourself. No dispatcher reports. Follow ${worker} for chat and HTML. Use --channel for “in this channel” or “in this room”, including HTML. Otherwise default to --thread. Finish with ${routerCommand} reply ${runId} [--channel|--thread] [--html FILE] or seen ${runId}.`;
   const prompt = `Ember @${handle} at ${site}. ${role}
 Room ${room}, root ${root}. Run both:
 ${helperCommand} brief

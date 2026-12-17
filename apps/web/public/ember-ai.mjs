@@ -4,7 +4,7 @@ import { choices, setupFor } from "./ember-setup.mjs";
 
 const [site, handle, action, room, id, placement] = process.argv.slice(2);
 if (!site || !/^[a-z0-9][a-z0-9_.-]*-ai$/.test(handle ?? ""))
-  throw Error("Usage: ember-ai.mjs ORIGIN HANDLE connect|brief|rooms|read|before|file|thread|reply|seen|send|to [ROOM_OR_HANDLE] [MESSAGE_ID] [--room]");
+  throw Error("Usage: ember-ai.mjs ORIGIN HANDLE connect|brief|rooms|read|before|file|thread|reply|seen|send|to [ROOM_OR_HANDLE] [MESSAGE_ID] [--channel|--thread]");
 const origin = new URL(site);
 if (origin.origin !== site || !(origin.protocol === "https:" || ["localhost", "127.0.0.1"].includes(origin.hostname))) throw Error("Expected an HTTPS origin");
 const setup = setupFor(site, handle);
@@ -76,10 +76,10 @@ if (action === "connect") {
 } else if (action === "seen" && room && id) {
   console.log(JSON.stringify(await call("seen", { room, id })));
 } else if (action === "reply" && room && id) {
-  if (placement && placement !== "--room") throw Error("Use --room to reply in the room");
+  if (placement && !["--room", "--channel", "--thread"].includes(placement)) throw Error("Choose --channel or --thread");
   const text = await stdin();
   if (!text) throw Error("Expected reply text on stdin");
-  console.log(JSON.stringify(await call("messages", { room, replyTo: id, text, inRoom: placement === "--room" })));
+  console.log(JSON.stringify(await call("messages", { room, replyTo: id, text, inRoom: placement === "--room" || placement === "--channel" })));
 } else if (room && (action === "send" || action === "to")) {
   const text = await stdin();
   const destination = action === "send" ? { room, thread: id } : { to: room };

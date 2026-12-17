@@ -14,8 +14,10 @@ export const PersonalAiEnabled = createContext(false);
 
 function setupPrompt({ handle, name, ownerId, ownerHandle }: PersonalAi, claim: string) {
   const origin = location.origin;
-  return `Set up @${handle} in this T3 Code thread. Import ${origin}/ember-orchestrator/SKILL.md and check ~/.chat.stf.lol/setup.json as described there. Reuse my saved choices and thread routes. Skip the questions if complete, otherwise ask only for missing answers using native single-select inputs with free text. Switch this thread’s model last, only if requested.
-For each new Ember conversation, reuse a suitable T3 thread or create a persistent top-level one in chat.stf.lol with completion notifications off. Hand it the conversation and step away. Its worker should reply directly as my bot within the scope I choose.
+  return `Set up @${handle} in this T3 Code thread. Read ${origin}/ember-orchestrator/SKILL.md. Install the skill and check ~/.chat.stf.lol/setup.json by running this on the T3 server:
+curl -fsS ${origin}/ember-install.mjs | bun - ${origin} ${handle} ${ownerId}
+Follow the installed skill. Reuse my saved choices and thread routes. Skip the questions if complete, otherwise ask only for missing answers using native single-select inputs with free text. Switch this thread’s model last, only if requested.
+For each new Ember conversation, reuse a suitable T3 thread or create a persistent top-level one in chat.stf.lol with completion notifications off. Hand it the conversation and step away. Its worker should reply directly as my bot within the scope I choose. Use a thread by default. When I ask for a channel reply, post there with --channel, including for visuals.
 Current bot name: ${JSON.stringify(name)}
 Owner: @${ownerHandle} (ID ${ownerId})
 Pairing code (15 min): ${claim}`;
