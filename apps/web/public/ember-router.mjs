@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { createHash } from "node:crypto";
+import { choices, setupFor } from "./ember-setup.mjs";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,12 +12,12 @@ if (site !== origin.origin || (!local && origin.protocol !== "https:") || !/^[a-
 const home = process.env.T3CODE_HOME || join(homedir(), ".t3");
 const t3 = Bun.which("t3");
 if (!t3) throw Error("Install the T3 CLI first");
-const dir = join(homedir(), ".config", "ember-ai", encodeURIComponent(site));
-const identity = Bun.file(join(dir, handle + ".json"));
+const setup = setupFor(site, handle);
+const identity = Bun.file(setup.identity);
 const helper = join(import.meta.dir, "ember-ai.mjs");
 const skill = join(import.meta.dir, "SKILL.md");
 const worker = join(import.meta.dir, "WORKER.md");
-const name = "ember-" + createHash("sha256").update(site + "/" + handle).digest("hex").slice(0, 20);
+const name = setup.workflow;
 
 function save(file, text) {
   const tmp = file + "." + crypto.randomUUID();
@@ -132,22 +132,32 @@ async function messageBody(args) {
 }
 
 async function route() {
+  if (command === "setup") return setup.inspect(room);
   if (command === "pair" || command === "upgrade") {
-    const config = command === "pair" ? JSON.parse(await Bun.stdin.text()) : await identity.json();
+    const input = command === "pair" ? JSON.parse(await Bun.stdin.text()) : await identity.json();
+    const { ownerId, code, token } = input;
+    const previous = await setup.inspect(ownerId);
+    const answers = choices(command === "pair" ? { ...previous, ...input } : previous);
+    if (command === "pair") {
+      if (!code || !answers.mission) throw Error("Supply the pairing code and mission");
+      for (const field of Object.keys(answers))
+        if (field in input && !answers[field]) throw Error("Invalid " + field);
+    }
     const webhookUrl = await install(room);
     if (!webhookUrl) return { updated: name };
-    const { ownerId, mission, newThreadModel, name: displayName, code, token } = config;
-    return run([process.execPath, helper, site, handle, "connect"], JSON.stringify({ ownerId, mission, newThreadModel, name: displayName, code: code ?? token, webhookUrl, orchestrator: room }));
+    return run([process.execPath, helper, site, handle, "connect"], JSON.stringify({
+      ...answers, ownerId, code: code ?? token, webhookUrl, orchestrator: room,
+    }));
   }
 
   const bot = await identity.json();
-  const routes = join(dir, name, bot.id);
+  const profile = setup.read(bot) ?? await setup.update(bot);
+  const routes = setup.runtime(bot);
   const batchFile = key => {
     if (!/^[a-f0-9]{32}$/.test(key ?? "")) throw Error("Expected a T3 workflow run ID");
     return join(routes, key + ".batch");
   };
   const cursorFile = (room, root) => join(routes, room + "." + root + ".cursor");
-  const fileFor = (room, root) => join(routes, room + "." + root + ".json");
   async function api(path, body) {
     const response = await fetch(site + "/ai/v1/" + path, {
       method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + bot.token, "Content-Type": "application/json" },
@@ -201,19 +211,13 @@ async function route() {
     rmSync(file, { force: true });
     return { handled: ids, messageId };
   }
-  if (command === "list") {
-    mkdirSync(routes, { recursive: true, mode: 0o700 });
-    const files = new Bun.Glob("*.json").scan({ cwd: routes, absolute: true, throwErrorOnBrokenSymlink: false });
-    const bindings = [];
-    for await (const file of files) bindings.push(await Bun.file(file).json());
-    return bindings;
-  }
+  if (command === "list") return Object.values(profile.routes);
   if (!["deliver", "forward", "bind", "unbind"].includes(command) ||
       ![room, id].every(value => /^[a-zA-Z0-9_-]{1,128}$/.test(value ?? "")))
     throw Error("Use pair|upgrade THREAD, list, bind|forward ROOM ID THREAD or unbind ROOM ROOT");
 
   if (command === "unbind") {
-    rmSync(fileFor(room, id), { force: true });
+    await setup.update(bot, current => { delete current.routes[room + "." + id]; });
     rmSync(cursorFile(room, id), { force: true });
     return "unbound";
   }
@@ -226,10 +230,11 @@ async function route() {
   const { root, pending, ids } = await response.json();
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(root ?? "")) throw Error("Expected Ember thread root");
   if (command !== "bind" && !pending) return "ignored";
-  const assigned = await optional(fileFor(room, root));
+  const routeKey = room + "." + root;
+  const assigned = profile.routes[routeKey];
   let dispatch = command === "deliver";
   const runId = dispatch ? target : undefined;
-  let destination = dispatch ? bot.orchestrator : target;
+  let destination = dispatch ? profile.orchestrator : target;
   if (dispatch && assigned && await available(assigned.thread).catch(() => false)) {
     destination = assigned.thread;
     dispatch = false;
@@ -252,8 +257,9 @@ async function route() {
     await cli("workflow", "start", name, "--key", key, "--input", JSON.stringify(request));
   }
   if (command !== "deliver") {
-    mkdirSync(routes, { recursive: true, mode: 0o700 });
-    save(fileFor(room, root), JSON.stringify({ ...binding, generation: crypto.randomUUID() }));
+    await setup.update(bot, current => {
+      current.routes[routeKey] = { ...binding, generation: crypto.randomUUID() };
+    });
     if (command === "forward") await enqueue("forward:" + room + ":" + id);
     return binding;
   }
@@ -287,7 +293,7 @@ ${routerCommand} pickup ${runId}`;
   if (code === 2) return { ...binding, status: "waiting" };
   if (code !== 0) return failed(proc.signalCode ? "timeout" : result?.runId ? "agent" : "dispatch", result);
   if (await Bun.file(file).exists()) {
-    const current = await optional(fileFor(room, root));
+    const current = setup.read(bot)?.routes[routeKey];
     if (current?.generation !== assigned?.generation) rmSync(file, { force: true });
     else return failed("agent", result);
   }
