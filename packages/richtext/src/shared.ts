@@ -41,3 +41,5 @@ export {
 export { previewContent } from "./previews";
 export { PRIVATE_ROOM_NAME, roomMentionContent } from "./room-mentions";
 export { strip } from "./ruby";
+
+export { emailContent } from "./email";

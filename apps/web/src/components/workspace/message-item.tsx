@@ -432,7 +432,7 @@ export const MessageItem = memo(function MessageItem({ message, me, threaded: fo
           ) : (
             message.body !== "" && <MessageBody nodes={shown} mentions={message.mentions} />
           )}
-          {message.cards && <BotCards cards={message.cards} />}
+          {message.cards && <BotCards cards={message.cards} email={message.clientMessageId.startsWith("mail-")} />}
         </FixedMessageEditor>
       ) : editing ? (
         <MessageEditor
@@ -508,7 +508,7 @@ export const MessageItem = memo(function MessageItem({ message, me, threaded: fo
           )}
 
           {message.cards && (
-            <BotCards cards={message.cards} className={threaded ? "col-start-1" : "touch:pr-8"} onAction={actions && !pending ? (action) => actions.click(message.id, action) : undefined} />
+            <BotCards cards={message.cards} email={message.clientMessageId.startsWith("mail-")} className={threaded ? "col-start-1" : "touch:pr-8"} onAction={actions && !pending ? (action) => actions.click(message.id, action) : undefined} />
           )}
 
           {pending && message.failed && <p className="col-span-full text-xs text-destructive">Not sent</p>}

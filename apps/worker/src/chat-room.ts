@@ -939,9 +939,14 @@ export class ChatRoom extends DurableObject<Env> {
       if (await this.revocationsFor(roomId).refuse([user.id], authorizedAt)) return "You no longer have access to this channel.";
       if (await store.findSent(user, clientId)) return "duplicate";
       const tag = `<action-text-attachment sgid="${mentionSgid(user.id)}" content-type="${MENTION_CONTENT_TYPE}"></action-text-attachment>`;
-      const body = await this.prepareWithCards(`<p>Via email from ${tag}</p>`, [card]);
+      // Index and moderate the visible text, then keep the email-specific markup that ordinary bot cards strip.
+      const parts = card.parts.map(part => part.kind === "text" ? {
+        ...part, html: part.html.replace(/<img\b[^>]*>/g, image => / alt="([^"]+)"/.exec(image)?.[1] ?? "[image]"),
+      } : part);
+      const body = await this.prepareWithCards(`<p>Via email from ${tag}</p>`, [{ ...card, parts }]);
       if (typeof body === "string") return body;
       if (body.cards?.[0]?.parts.length !== card.parts.length) return "Ember could not display the full email. Please resend as plain text.";
+      body.cards[0] = card;
       if (files.length && await this.hasBlockedWord(files.map(({ file }) => file.name).join("\n"))) return BLOCKED_WORDS_REFUSED;
       this.readers.clear();
       const { ids, seq } = await store.createEmail(user, clientId, body, files);

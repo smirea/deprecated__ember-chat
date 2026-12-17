@@ -52,6 +52,8 @@ to add a sender or **×** to remove one, then choose **Save changes**. The first
 for sign-in. Up to ten additional addresses can post by email.
 
 Recipients see the sender's Ember profile, subject, To and Cc, body and date.
+HTML mail keeps tables, inline formatting and links. Embedded images load from the
+channel. Choose **Show remote images** to fetch images from the sender's servers.
 Open the thread for attachments.
 Keep the entire email under 8 MiB and include at most ten files, counting inline images.
 

@@ -1,6 +1,6 @@
 import { isEmailAddress, isKeepableFileName, type Card, type CardPart } from "@ember/protocol";
-import { bodyFromPlainText } from "@ember/richtext";
-import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
+import { bodyFromPlainText, emailContent, parseHtml } from "@ember/richtext";
+import { fileSigner } from "./files/addresses";
 import { escapeHtml } from "./encoding";
 import type { Env } from "./env";
 import { objectKey, type AttachedFile } from "./files/blobs";
@@ -19,38 +19,12 @@ interface Envelope {
   cc: string;
   text?: string;
   html?: string;
+  contentIds?: (string | null)[];
 }
 
 export interface MailFile {
   file: AttachedFile;
   metadata: string;
-}
-
-const omitted = new Set(["head", "style", "script", "noscript", "iframe", "object", "svg", "template", "form", "title"]);
-const inline = new Set(["strong", "b", "i", "em", "u", "s", "code", "pre", "blockquote", "ul", "ol", "li", "p"]);
-const blocks = new Set(["div", "section", "article", "header", "footer", "address", "tr", "table", "main"]);
-
-// Keep only the content Ember can display. In particular, never make readers
-// fetch remote images or interpret sender-supplied Ember mentions.
-function readable(node: DefaultTreeAdapterMap["childNode"], depth = 0, pre = false): string {
-  if (depth > 80) throw new Error("Email nesting limit");
-  if ("value" in node) return escapeHtml(pre ? node.value : node.value.replace(/[\t\n\r ]+/g, " "));
-  if (!("tagName" in node) || omitted.has(node.tagName)) return "";
-  const tag = node.tagName;
-  const attr = (key: string) => node.attrs.find(a => a.name === key)?.value;
-  if (attr("hidden") !== undefined || /display\s*:\s*none/i.test(attr("style") ?? "")) return "";
-  if (tag === "br" || tag === "hr") return "<br>";
-  if (tag === "img") return attr("alt") ? " " + escapeHtml(attr("alt")!) + " " : "";
-  const children = node.childNodes.map(child => readable(child, depth + 1, pre || tag === "pre")).join("");
-  if (!children.trim()) return children;
-  if (tag === "a") {
-    const href = attr("href") ?? "";
-    if (/^https?:\/\//i.test(href)) return `<a href="${escapeHtml(href)}">${children}</a>`;
-  }
-  if (/^h[1-6]$/.test(tag)) return `<p><strong>${children}</strong></p>`;
-  if (tag === "td" || tag === "th") return children.trim() + "\u2003";
-  if (blocks.has(tag)) return `<div>${children.trim()}</div>`;
-  return inline.has(tag) ? `<${tag}>${children}</${tag}>` : children;
 }
 
 function paragraphs(text: string) {
@@ -60,11 +34,11 @@ function paragraphs(text: string) {
   }).join("");
 }
 
-function letter(email: Envelope): CardPart[] {
+function letter(email: Envelope, inline: Map<string, string>): CardPart[] {
   if (email.html && email.html.length <= 200_000) {
     try {
-      const markup = parseFragment(email.html).childNodes.map(node => readable(node)).join("").trim();
-      if (markup.replace(/<[^>]*>/g, "").trim() && markup.length <= 90_000) return [{ kind: "text", html: markup }];
+      const { html: markup } = emailContent(parseHtml, email.html, { inline });
+      if (markup.length <= 90_000 && (markup.replace(/<[^>]*>/g, "").trim() || markup.includes("<img "))) return [{ kind: "text", html: markup }];
     } catch {
       // Prefer the plain part over dropping deeply nested HTML.
     }
@@ -110,25 +84,31 @@ export async function receiveEmail(request: Request, env: Env) {
   if (typeof access === "string") return refused(access);
   const files = data.getAll("file");
   if (email.subject.length > 3000 || (email.text?.length ?? 0) > 90_000 || email.to.length + email.cc.length > 6000) return refused("Email too long. Send the longer content as an attachment.");
-  const body = letter(email);
-  if (!body.length && email.html?.trim()) return refused("Ember could not read the message body. Please resend as plain text.");
-  const card = emailCard(email, body, files.length);
-  if (JSON.stringify(card).length > 99_000) return refused("Email too long. Send the longer content as an attachment.");
   if (files.length > 10) return refused("Send at most 10 attachments per email.");
   const bucket = env.FILES!;
   const uploaded: MailFile[] = [];
   let discard = true;
   try {
-    for (const source of files) {
+    const inline = new Map<string, string>();
+    for (const [index, source] of files.entries()) {
       if (typeof source === "string" || !isKeepableFileName(source.name)) return refused("Invalid attachment name. Try a shorter filename.");
       const name = sanitizedFilename(source.name) || "attachment";
       const id = base36(28);
       const bytes = new Uint8Array(await source.arrayBuffer());
       const { contentType, metadata } = identifiedOf(bytes, name, source.type);
       const { width, height } = JSON.parse(metadata);
+      const cid = email.contentIds?.[index]?.replace(/^<|>$/g, "");
+      if (cid && width && height && contentType.startsWith("image/")) {
+        const sign = await fileSigner(env.SESSION_SECRET);
+        inline.set(cid, (await sign(access.roomId, id, name)).url);
+      }
       await bucket.put(objectKey(id), bytes, keptAs(contentType, name));
       uploaded.push({ file: { id, name, byteSize: source.size, contentType, ...(width && height && { width, height }) }, metadata });
     }
+    const body = letter(email, inline);
+    if (!body.length && email.html?.trim()) return refused("Ember could not read the message body. Please resend as plain text.");
+    const card = emailCard(email, body, files.length);
+    if (JSON.stringify(card).length > 99_000) return refused("Email too long. Send the longer content as an attachment.");
     const room = env.CHAT_ROOM.getByName(access.roomId);
     // If an RPC response is lost, a committed message may already reference the files.
     discard = false;

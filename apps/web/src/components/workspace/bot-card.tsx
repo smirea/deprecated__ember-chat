@@ -4,6 +4,7 @@ import { cardAddress, displayBody, type DisplayElement, type DisplayNode } from 
 import { Button } from "@/components/ui/button";
 import { dateTimeLabel } from "@/lib/messages";
 import { cn } from "@/lib/utils";
+import { EmailBody } from "./email-body";
 import { MessageBody, MessageLink, RemoteImage } from "./message-body";
 import { Marked } from "./search-marks";
 
@@ -38,12 +39,12 @@ export type CardClick = (action: CardAction) => Promise<boolean>;
 const OnAction = createContext<CardClick | undefined>(undefined);
 
 /** A message's cards, one under another, whose buttons that act do `onAction`. */
-export function BotCards({ cards, className, onAction }: { cards: Card[]; className?: string; onAction?: CardClick }) {
+export function BotCards({ cards, className, onAction, email }: { cards: Card[]; className?: string; onAction?: CardClick; email?: boolean }) {
   return (
     <OnAction value={onAction}>
       <div className={cn("flex flex-col gap-2 pt-1", className)}>
         {cards.map((card, index) => (
-          <BotCard key={index} card={card} />
+          <BotCard key={index} card={card} email={email} />
         ))}
       </div>
     </OnAction>
@@ -55,7 +56,7 @@ export function BotCards({ cards, className, onAction }: { cards: Card[]; classN
  * its left side in an attachment's color, holding its parts and an attachment's thumbnail at the right. Its
  * fields take one column in a frame under 400px wide. It's an article named by its title or header.
  */
-function BotCard({ card }: { card: Card }) {
+function BotCard({ card, email }: { card: Card; email?: boolean }) {
   const titleId = useId();
   const title = card.parts.find((part) => part.kind === "title" || part.kind === "header");
   const thumb = card.thumb && shownImage(card.thumb);
@@ -74,7 +75,7 @@ function BotCard({ card }: { card: Card }) {
         {barred && <span aria-hidden className={cn("absolute inset-y-0 start-0 w-1", bar)} style={bar ? undefined : { backgroundColor: card.color }} />}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           {card.parts.map((part, index) => (
-            <Part key={index} part={part} titleId={part === title ? titleId : undefined} />
+            <Part key={index} part={part} titleId={part === title ? titleId : undefined} emailSubject={email ? title?.text : undefined} />
           ))}
         </div>
         {thumb && <Thumb image={thumb} />}
@@ -84,7 +85,7 @@ function BotCard({ card }: { card: Card }) {
 }
 
 /** One of a card's parts, as Slack shows an attachment's or a block: the first title or header gets `titleId`, which names the card. */
-function Part({ part, titleId }: { part: CardPart; titleId?: string }) {
+function Part({ part, titleId, emailSubject }: { part: CardPart; titleId?: string; emailSubject?: string }) {
   switch (part.kind) {
     case "author":
       return (
@@ -110,7 +111,9 @@ function Part({ part, titleId }: { part: CardPart; titleId?: string }) {
         </h4>
       );
     case "text":
-      return <CardText html={part.html} folds />;
+      // Plain mail uses the normal message linkifier, including addresses written out as text.
+      if (emailSubject && /<(?!\/?(?:p|br|blockquote)>)/i.test(part.html)) return <EmailBody html={part.html} subject={emailSubject} />;
+      return <CardText html={part.html} folds={!emailSubject} />;
     case "section":
       return <Section html={part.html} fields={part.fields} thumb={part.thumb} button={part.button} />;
     case "fields":
