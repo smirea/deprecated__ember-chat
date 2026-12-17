@@ -1383,7 +1383,7 @@ export function forgetStoredSession(): void {
 }
 
 export interface PersonalAi {
-  ownerHandle: string | null;
+  ownerHandle: string;
   ownerId: string;
   id: string;
   name: string;

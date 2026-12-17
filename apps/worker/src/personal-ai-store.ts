@@ -38,6 +38,10 @@ export interface AiRecord {
   custom_avatar: number;
 }
 
+export function aiOwner(ai: AiRecord) {
+  return { ownerId: ai.owner_id, ownerHandle: ai.username ?? ai.owner_name };
+}
+
 export async function aiToken(secret: string, ai: AiRecord) {
   const signed = await crypto.subtle.sign("HMAC", await hmacKey(secret), new TextEncoder().encode(JSON.stringify(["personal-ai", ai.owner_id, ai.seed])));
   return `ember_${ai.owner_id}.${toHex(new Uint8Array(signed))}`;

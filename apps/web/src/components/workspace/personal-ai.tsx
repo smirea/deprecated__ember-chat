@@ -16,7 +16,7 @@ function setupPrompt({ handle, name, ownerId, ownerHandle }: PersonalAi, claim: 
   const origin = location.origin;
   return `Set up @${handle} in this T3 Code thread. Import ${origin}/ember-orchestrator/SKILL.md and follow its four setup questions using native single-select inputs with free text. Switch this thread’s model last, only if requested.
 Current bot name: ${JSON.stringify(name)}
-Owner: ${ownerHandle ? "@" + ownerHandle : "(no handle)"} (ID ${ownerId})
+Owner: @${ownerHandle} (ID ${ownerId})
 Pairing code (15 min): ${claim}`;
 }
 
