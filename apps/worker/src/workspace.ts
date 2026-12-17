@@ -149,6 +149,7 @@ import { banProblem, type BanProblem } from "./bans";
 import { blockedWordsVersion, type BlockedWords } from "./blocked-words";
 import { botFileTokenOf, botKeyOf, directBotToken, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
 import { tokenDigest } from "./auth";
+import { channelSender, verifySender } from "./channel-email-access";
 import { AI_CLAIM, AI_RECORD, AI_ROOM, AI_TARGET, COMMON_ROOM, aiIdentity, aiOwner, aiToken, authenticateAi, reserveHandle, type AiRecord } from "./personal-ai-store";
 import { avatarChange, SAVE_WEBHOOK } from "./workspace-store";
 import { openDb, statement, type Db } from "./db";
@@ -1298,6 +1299,7 @@ export class Workspace extends DurableObject<Env> {
   private readonly unfurls = new FixedWindowLimit(UNFURLS, UNFURL_WINDOW_MS);
   private readonly outsideRegistrations = new AddressLimit(OUTSIDE_REGISTRATIONS_PER_ADDRESS, OUTSIDE_REGISTRATION_WINDOW_MS);
   private readonly outsideSends = new FixedWindowLimit(OUTSIDE_SENDS_PER_MINUTE, 60_000);
+  private readonly mailSends = new FixedWindowLimit(20, 60_000);
   /** The probes custom domain checks send, each with its answer and when it's no longer waited for (see `expectProbe`). */
   private readonly probes = new Map<string, { answer: string; until: number }>();
   /** The access token of each app's sign-in that's being asked for now (`signInKey`). */
@@ -2047,6 +2049,17 @@ export class Workspace extends DurableObject<Env> {
     if (!person || typeof person === "string") return person;
     if (!(await this.outside.disconnect(person.user.id, id))) return "not found";
     return (await this.outside.connectionsOf(person.user.id, new Date().toISOString())).map(shownConnection);
+  }
+
+  async channelEmailSender(address: string, destination: string) {
+    const access = await channelSender(this.db, this.env.SESSION_SECRET, address, destination);
+    if (typeof access === "string") return access;
+    return this.mailSends.attempt(access.user.id) ? access : "Too many emails. Please try again in a minute.";
+  }
+
+  async verifyChannelEmail(credentials: Credentials, token: string) {
+    const session = await this.session(credentials);
+    return !!session && verifySender(this.db, this.env.SESSION_SECRET, session.user.id, token);
   }
 
   /** The rooms an AI app connected as `userId` with `scopes` lists: those they're in that it reaches (`reaches`). */

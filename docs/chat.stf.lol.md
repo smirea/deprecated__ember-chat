@@ -39,7 +39,27 @@ or enable the paid assistant. The owner's T3 provider may charge for running a t
 
 Ember sends through Cloudflare Email Service. The deployment fixes the From address to
 `chat@stf.lol`, and the Worker's `EMAIL` binding permits only that sender. No Resend key is used.
-Incoming mail still follows the existing Cloudflare Email Routing rules.
+
+To share an email, send or forward it to `chat+general@stf.lol` from the verified address
+on your Ember account. Use the channel name in lowercase with spaces replaced by hyphens.
+For names that collide, contain characters outside `a-z`, digits, periods, underscores and
+hyphens, or exceed 59 characters, use `chat+<room-id>@stf.lol` with the ID after `/rooms/`
+in the URL. Both open and private channels require current membership. Direct messages
+are excluded. Creating, renaming, joining or leaving a channel takes effect immediately.
+
+The first email from an unverified account gets a reply with a single-use link. Open it
+while signed in to that account, confirm within 30 minutes and resend. The link verifies
+the address, and the original message stays out of chat. Recipients see the sender's
+Ember profile, subject, To and Cc, body and date. Open the thread for attachments.
+Keep the entire email under 8 MiB and include at most ten files, counting inline images.
+
+Cloudflare Email Routing has subaddressing enabled on `stf.lol`. The existing `chat@stf.lol`
+rule calls the `email-save` Worker in `smirea/scripts`. Bare `chat@` keeps its restricted
+archive. For a tagged recipient the Worker checks Cloudflare's DMARC result and requires
+the envelope sender to match the single From mailbox. It sends the parsed message through
+a private service binding to `ember#ChannelEmail`. Deploy Ember before deploying that binding.
+Rejected messages get a reason by reply or, when a reply is unsafe or unavailable, by
+SMTP rejection. The destination restriction below applies to outbound invitations and resets.
 
 [Workers Free](https://developers.cloudflare.com/email-service/platform/pricing/) can send only
 to verified destination addresses in this Cloudflare account. Register each recipient under

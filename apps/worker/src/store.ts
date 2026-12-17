@@ -1,3 +1,4 @@
+import type { MailFile } from "./channel-email";
 import {
   PARENT_TEXT_LENGTH,
   parentTextOf,
@@ -738,6 +739,35 @@ export class MessageStore {
     return deletion?.seq ?? null;
   }
 
+  /** An email and its attachments appear together, even when the sender retries a delivery. */
+  async createEmail(creator: User, clientId: string, body: StoredBody, files: MailFile[]) {
+    const now = new Date().toISOString();
+    const root = sortableId();
+    const ids = [root, ...files.map(() => sortableId())];
+    const seq = await this.change(first => ids.flatMap((id, index) => {
+      const attached = files[index - 1];
+      const file = attached?.file;
+      const client = file ? clientId + "-" + index : clientId;
+      return [
+        statement(
+          `INSERT INTO messages (id, room_id, client_message_id, creator_id, creator_name, body, plain_text, mentions, created_at, updated_at, change_seq, attachment, cards, parent_id, in_room)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, this.roomId, client, creator.id, creator.name, file ? "" : body.html, file?.name ?? body.plainText,
+          file ? "[]" : JSON.stringify(body.mentions), now, now, first + index, file ? JSON.stringify(file) : null,
+          file ? null : JSON.stringify(body.cards), file ? root : null, file ? 0 : 1,
+        ),
+        ...(file ? [statement(
+          `INSERT INTO blobs (id, room_id, uploader_id, filename, content_type, byte_size, metadata, created_at, completed_at, client_message_id, message_id, parent_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          file.id, this.roomId, creator.id, file.name, file.contentType, file.byteSize, attached!.metadata, now, now, client, id, root,
+        )] : []),
+        logEvent(this.roomId, "reply", creator.id, now, id, !file),
+        logIndexing(this.roomId, id),
+      ];
+    }), ids.length);
+    return { ids, seq };
+  }
+
   /**
    * Stores a new message, logging it in the same transaction for the Workspace to mark the room unread
    * by, as a reply to a webhook delivery when it's one, and for the search index, and answers it with the
@@ -797,7 +827,7 @@ export class MessageStore {
     const parent = inThread ? { message: (await this.find(inThread.parent.id))!, seq: seq + 1 } : null;
     return {
       parent,
-      completed: (await this.aiMessages(separate.map((entry) => entry.messageId))).map((message, i) => ({ message, seq: seq + next + i })),
+      completed: (await this.messagesById(separate.map((entry) => entry.messageId))).map((message, i) => ({ message, seq: seq + next + i })),
       message: {
         id,
         clientMessageId,
@@ -1142,9 +1172,9 @@ export class MessageStore {
     return row && !row.ai_status ? toBoost(row) : null;
   }
 
-  async aiMessages(ids: string[]) {
+  async messagesById(ids: string[]) {
     if (!ids.length) return [];
-    if (ids.length > AI_BATCH_SIZE) throw new Error("Too many AI inputs");
+    if (ids.length > AI_BATCH_SIZE) throw new Error("Too many message IDs");
     const values = Array<string>(AI_BATCH_SIZE).fill("");
     ids.forEach((id, i) => { values[i] = id; });
     return this.messagesOf(await this.db.all<MessageRow>(AI_MESSAGES, this.roomId, ...values));

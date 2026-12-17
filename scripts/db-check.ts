@@ -11,6 +11,7 @@ Bun.plugin({
 });
 
 const { MIGRATIONS } = await import("../apps/worker/src/migrations");
+const { MAIL_SENDER, MAIL_ROOM, VERIFY_SENDER } = await import("../apps/worker/src/channel-email-access");
 const { AVATAR_OWNER, MESSAGE_BOTS, BOT_WEBHOOK, MENTIONABLE_MEMBERS } = await import("../apps/worker/src/workspace-store");
 const { AI_CLAIM, AI_PROVISION, AI_RECORD, AI_ROOM, AI_HANDLE_TAKEN, AI_TARGET } = await import("../apps/worker/src/personal-ai-store");
 const { UNDELIVERED_EVENTS } = await import("../apps/worker/src/room-log");
@@ -29,6 +30,7 @@ for (const upgrade of [false, true]) {
   assert.deepEqual(db.query("SELECT owner_id FROM personal_ai ORDER BY owner_id").values(), upgrade ? [["admin"], ["human"]] : []);
   for (const [name, sql] of Object.entries({
     AI_CLAIM,
+    MAIL_SENDER, MAIL_ROOM, VERIFY_SENDER,
     AI_PROVISION,
     AI_RECORD,
     AI_ROOM,

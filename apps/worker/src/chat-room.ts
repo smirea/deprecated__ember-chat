@@ -1,3 +1,4 @@
+import type { MailFile } from "./channel-email";
 import { withFiles } from "./files/budget";
 import { DurableObject } from "./runtime";
 import {
@@ -929,6 +930,39 @@ export class ChatRoom extends DurableObject<Env> {
     return this.serially(() => this.storeFor(roomId).authors());
   }
 
+  async deliverEmail(
+    { roomId, user, authorizedAt }: { roomId: RoomId; user: User; authorizedAt: number },
+    clientId: string, card: Card, files: MailFile[],
+  ): Promise<string> {
+    return this.serially(async () => {
+      const store = this.storeFor(roomId);
+      if (await this.revocationsFor(roomId).refuse([user.id], authorizedAt)) return "You no longer have access to this channel.";
+      if (await store.findSent(user, clientId)) return "duplicate";
+      const tag = `<action-text-attachment sgid="${mentionSgid(user.id)}" content-type="${MENTION_CONTENT_TYPE}"></action-text-attachment>`;
+      const body = await this.prepareWithCards(`<p>Via email from ${tag}</p>`, [card]);
+      if (typeof body === "string") return body;
+      if (body.cards?.[0]?.parts.length !== card.parts.length) return "Ember could not display the full email. Please resend as plain text.";
+      if (files.length && await this.hasBlockedWord(files.map(({ file }) => file.name).join("\n"))) return BLOCKED_WORDS_REFUSED;
+      this.readers.clear();
+      const { ids, seq } = await store.createEmail(user, clientId, body, files);
+      try {
+        const messages = await store.messagesById(ids);
+        for (const [index, message] of messages.entries()) {
+          if (message.parentId) this.threadSeenBy.set(message.id, viewersOf(this.ctx, undefined, message.parentId));
+          else this.seenBy.set(message.id, this.viewersOfNew(undefined));
+          this.broadcast({ type: "message.created", message, seq: seq + index });
+        }
+      } catch (error) {
+        // Already committed. A reconnect recovers the messages, and R2 must retain their files.
+        console.error("Could not broadcast incoming email", error);
+      }
+      const couriers = this.couriersFor(roomId);
+      couriers.workspace.deliver();
+      couriers.index.deliver();
+      return "posted";
+    });
+  }
+
   /**
    * Posts `markup` as a message from the bot the Workspace let in: as a socket's message.create does,
    * with a client message id of its own, as Campfire gives one (`Random.uuid`, message.rb), and with
@@ -972,7 +1006,7 @@ export class ChatRoom extends DurableObject<Env> {
         if (source && (!reply.recipient || source.creator.id === reply.recipient)) {
           const root = source.parentId ?? source.id;
           if (!threadId || threadId === root) {
-            const inputs = reply.ids ? await store.aiMessages(reply.ids) : [source];
+            const inputs = reply.ids ? await store.messagesById(reply.ids) : [source];
             const pending = inputs.flatMap((input) => input.deleted || (input.parentId ?? input.id) !== root ? []
               : input.aiActivity?.filter((entry) => entry.bot.id === bot.id && !entry.finishedAt) ?? []);
             if (pending.length === (reply.ids?.length ?? 1) && pending.some(entry => entry.messageId === source.id)) {
@@ -1098,7 +1132,7 @@ export class ChatRoom extends DurableObject<Env> {
     return this.serially(async () => {
       if (!ownerId || await this.revocationsFor(roomId).refuse([bot.id, ownerId], authorizedAt)) return false;
       const store = this.storeFor(roomId);
-      const messages = await store.aiMessages(ids);
+      const messages = await store.messagesById(ids);
       if (messages.length !== ids.length || new Set(messages.map(m => m.parentId ?? m.id)).size !== 1) return false;
       const now = new Date().toISOString();
       const changes: { message: Message; entry: AiActivity }[] = [];
